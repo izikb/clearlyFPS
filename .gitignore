@@ -1,0 +1,15 @@
+# Keep this local source history separate from runtime, report and packaging output.
+/*
+!/*.cs
+!/*.md
+!/*.ps1
+!/.gitignore
+!/Publisher.xml
+!/clearlyFPS.ico
+!/tests/
+/tests/*
+!/tests/*.cs
+!/vendor/
+/vendor/*
+!/vendor/LICENSE.txt
+!/vendor/PresentMon.exe
