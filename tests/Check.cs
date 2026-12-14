@@ -350,6 +350,17 @@ class Check {
         }
         Console.WriteLine("Import, timestamp matching, details, switching, PNG export and button bounds passed.");
     }
+    // Opt-in smoke test. Use the real Framework client and GitHub redirects
+    // without staging any files in the user's profile or running the download.
+    static void LiveFeed(string version) {
+        var read=typeof(UpdateStore).GetMethod("Fetch",BindingFlags.NonPublic|BindingFlags.Static);
+        byte[] Fetch(string name,int limit) =>
+            ((Task<byte[]>)read.Invoke(null,new object[]{name,limit,CancellationToken.None})).GetAwaiter().GetResult();
+        var offer=new UpdateStore().Verify(Fetch("clearlyFPS.manifest",2048));
+        Assert(offer.Version==new Version(version),"Unexpected live version "+offer.Version);
+        offer.Check(Fetch("clearlyFPS.Core.dll",offer.Size));
+        Console.WriteLine("Verified live signed assets for "+offer.Version);
+    }
     static void UpdateChecks(string dir,string profile) {
         var cancel=CancellationToken.None;
         var release=Path.GetFullPath(@"release\2.5.0.0");
@@ -545,6 +556,7 @@ class Check {
         if(args.FirstOrDefault()=="--shaders"){ShaderChecks(profile,dir,args.Skip(1).ToArray());return;}
         if(args.FirstOrDefault()=="--shader-ui"){ShaderMenu(dir,args[1]);return;}
         if(args.Contains("--updates")) {UpdateChecks(dir,profile);return;}
+        if(args.FirstOrDefault()=="--feed"){LiveFeed(args[1]);return;}
         if(args.FirstOrDefault()=="--imports" || args.FirstOrDefault()=="--pair") {
             if(args[0]=="--pair")typeof(Capture).GetField("Root").SetValue(null,Path.Combine(profile,"PairTests"));
             ImportChecks(dir,args.Skip(1).ToArray(),args[0]=="--pair");return;

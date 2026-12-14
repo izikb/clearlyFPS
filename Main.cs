@@ -13,7 +13,7 @@ using System.Windows.Forms;
 [assembly:AssemblyProduct("clearlyFPS")]
 [assembly:AssemblyDescription("Windows frame timing recorder")]
 #if !UPDATE_CORE
-[assembly:AssemblyVersion("2.6.0.0")]
+[assembly:AssemblyVersion("2.6.1.0")]
 #endif
 namespace clearlyFPS {
 internal sealed class Game {

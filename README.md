@@ -2,9 +2,9 @@
 
 A lightweight Windows frame rate recorder with an optional overlay and detailed performance reports.
 
-**[Download clearlyFPS.exe for Windows x64](https://github.com/izikb/clearlyFPS/releases/download/v2.5.0/clearlyFPS.exe)** · [Latest release notes](https://github.com/izikb/clearlyFPS/releases/latest)
+**[Download clearlyFPS.exe for Windows x64](https://github.com/izikb/clearlyFPS/releases/download/v2.6.1/clearlyFPS.exe)** · [Latest release notes](https://github.com/izikb/clearlyFPS/releases/latest)
 
-The portable EXE starts at 2.5.0. Choose **Check for updates** from the tray, approve the update if prompted, then use **Exit clearlyFPS** and reopen the same EXE. The dashboard shows the active version. The DLL and manifest are for the built-in updater.
+Download the portable EXE and run it. The dashboard shows the active version. The DLL and manifest are for the built-in updater.
 
 ## Record a benchmark
 
@@ -18,6 +18,12 @@ The portable EXE starts at 2.5.0. Choose **Check for updates** from the tray, ap
 Choose **Ask first** or **Enable auto-update** on first launch. You can change this anytime using **Auto-update** on the dashboard. Both modes check GitHub for releases. In **Ask first** mode, the app downloads a new version only after you approve it.
 
 Verified updates take effect on the next launch. To restart, select **Exit clearlyFPS** from the tray and reopen the EXE. Closing the window sends the app to the tray.
+
+### Recovery for 2.5.0 and 2.6.0
+
+If **Check for updates** fails on an older starter, exit clearlyFPS from the tray. Replace the old EXE with the [2.6.1 starter](https://github.com/izikb/clearlyFPS/releases/download/v2.6.1/clearlyFPS.exe) and reopen it. Your settings and recordings stay in your Windows profile.
+
+To keep the original starter, save [clearlyFPS.exe.config](https://github.com/izikb/clearlyFPS/releases/download/v2.6.1/clearlyFPS.exe.config) beside clearlyFPS.exe. Keep the filename exact. This enables Windows TLS defaults for that app only. Reopen clearlyFPS, choose **Check for updates** from the tray, approve if prompted and exit and reopen once more. The configuration file is optional for the 2.6.1 starter.
 
 ## Credits
 
@@ -46,3 +52,5 @@ The source package includes the [official Intel PresentMon console](https://gith
 Add the optional `-Icon` switch to the build command to regenerate the bundled icon. Startup tests use an in-memory entry and leave Windows startup unchanged. The optional integration check uses a small Direct3D 11 test window. It supplies the real test window handle as the foreground window so it can check the detection path without taking keyboard focus. It checks a fresh profile with no manual hotkey, a non-presenting Direct3D window, automatic learning, focus loss and return. It covers learning and forgetting a game, ending sessions by tray command and hotkey, reusing the overlay trace, timing, results export and game-exit cleanup. Test logs are written under tests\out.
 
 Run `.\clearlyFPSCheck.exe --desktop` separately to check desktop compositing. This test briefly opens a visible window against a striped background, checks the status area against a sharp background color transition, compares the pixels outside all four corners with the original backdrop, checks how the two themes respond to color changes, moves the window and restores it from the tray. It saves images of the test window area in `tests\out`. Keep that area unobstructed for this test.
+
+To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.6.1.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.

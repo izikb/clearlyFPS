@@ -25,9 +25,9 @@ internal sealed class UpdateStore {
         using(var reader=new StreamReader(stream))return reader.ReadToEnd().Trim();
     }
     static async Task<byte[]> Fetch(string name,int limit,CancellationToken cancel) {
-        // This portable executable has no app.config. Use Windows TLS defaults
-        // even when the Framework would infer legacy settings for the host.
-        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.SystemDefault;
+        // The portable .NET Framework host has no runtime configuration.
+        // Select TLS 1.2 explicitly instead of relying on legacy defaults.
+        System.Net.ServicePointManager.SecurityProtocol=System.Net.SecurityProtocolType.Tls12;
         using(var handler=new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
         using(var client=new HttpClient(handler))
         using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel)) {
