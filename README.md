@@ -2,7 +2,7 @@
 
 A lightweight Windows frame rate recorder with an optional overlay and detailed performance reports.
 
-**[Download clearlyFPS.exe for Windows x64](https://github.com/izikb/clearlyFPS/releases/download/v2.6.1/clearlyFPS.exe)** · [Latest release notes](https://github.com/izikb/clearlyFPS/releases/latest)
+**[Download clearlyFPS.exe for Windows x64](https://github.com/izikb/clearlyFPS/releases/latest/download/clearlyFPS.exe)** · [Latest release notes](https://github.com/izikb/clearlyFPS/releases/latest)
 
 Download the portable EXE and run it. The dashboard shows the active version. The DLL and manifest are for the built-in updater.
 
@@ -12,6 +12,14 @@ Download the portable EXE and run it. The dashboard shows the active version. Th
 2. Press **F8** to start a full session. Press **F8** again to finish without closing the game. For a fixed duration, select **Timed test** before starting.
 3. Open **Detailed frame rate data** to review FPS, frame times, 1% and 0.1% lows, and game and system utilization. Draw ranges appear when compatible draw data is available.
 4. Copy the report or save it as a 4,200 × 2,400 PNG. To import a recording later, keep `frames.csv`, `summary.txt` and `usage.csv` together.
+
+## Gameplay and full session
+
+When clearlyFPS detects likely menu or idle time, results open in **Estimated gameplay**. Select **Full session** to restore the original graph and statistics. **Gameplay only** switches back. Both the overview and detailed reports export the selected view.
+
+The estimate runs after capture or during import. It looks for sustained, steady frame timing accompanied by a drop in game workload. Keep usage.csv with frames.csv for CPU and GPU readings. Compatible Leila logs can also supply draw counts. A frame cap alone never triggers filtering.
+
+The filtered timeline joins retained intervals and shows the excluded duration. The gameplay subfolder includes activity.csv with the original measured times. Short pauses may remain and quiet scenes may be mistaken for menus. If the signals are inconclusive, you get the full session. The live overlay and original data stay unchanged.
 
 ## Updates
 
@@ -45,6 +53,7 @@ The source package includes the [official Intel PresentMon console](https://gith
 .\build.ps1 -Tests
 .\clearlyFPSCheck.exe
 .\clearlyFPSCheck.exe --imports
+.\clearlyFPSCheck.exe --gameplay
 .\clearlyFPSCheck.exe --shaders
 .\clearlyFPSCheck.exe --integration
 ```
@@ -53,4 +62,4 @@ Add the optional `-Icon` switch to the build command to regenerate the bundled i
 
 Run `.\clearlyFPSCheck.exe --desktop` separately to check desktop compositing. This test briefly opens a visible window against a striped background, checks the status area against a sharp background color transition, compares the pixels outside all four corners with the original backdrop, checks how the two themes respond to color changes, moves the window and restores it from the tray. It saves images of the test window area in `tests\out`. Keep that area unobstructed for this test.
 
-To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.6.1.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.
+To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.0.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.

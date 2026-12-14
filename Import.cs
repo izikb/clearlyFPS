@@ -49,6 +49,9 @@ internal static class LogImport {
                 double fps=Num(m.Groups[1].Value);
                 if(!m.Success || fps<=0)continue;
                 row.Draws=Int(m.Groups[2].Value,-1);
+                row.Leila=line.Contains("leila_gpu::host");
+                var busy=Regex.Match(line,@"the card about (\d+)% busy");
+                if(busy.Success)row.Gpu=Int(busy.Groups[1].Value,-1);
                 row.End=Date(line.Split(' ')[0]);
                 row.Duration=row.Samples?.Sum()??1000*row.Count/fps;
                 rows.Add(row);
@@ -140,11 +143,13 @@ internal static class LogImport {
                 t+=row.Duration/1000;
             }
         }
+        data.Plot.Save(r,started);
+        Gameplay.Attach(r,()=>Gameplay.FilterWindows(r,rows));
+        if(r.GameplayView!=null)r.Note+="\r\nSee gameplay for the filtered report. "+r.GameplayView.Exclusion+".";
         File.WriteAllLines(Path.Combine(folder,"summary.txt"),new[]{"clearlyFPS     /     "+r.Game,
             started.ToString("yyyy-MM-dd HH:mm:ss zzz")+"     Imported","Measured time    "+r.Span,
             "FPS              Average      Median      1% low    0.1% low   Intervals",all.Row("Game log"),r.Note,
             "Draw counts are averages per window. Timeline and duration cover logged intervals only."});
-        data.Plot.Save(r,started);
         return r;
     }
 }

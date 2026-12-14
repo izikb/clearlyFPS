@@ -59,7 +59,7 @@ internal sealed class Plot {
             Glass.Label(g,t,x,y,w,size*1.6f,size,color,bold,align);
         Glass.Logo(g,25,24,35);
         Label(r.Game,70,10,395,22,white,true);
-        Label("clearlyFPS    /    Session report",71,43,340,12,muted,true);
+        Label(r.ExcludedMs>0?"clearlyFPS    /    Estimated gameplay":"clearlyFPS    /    Session report",71,43,340,12,muted,true);
         Label(r.Span+"    ·    "+r.Presents.Count.ToString("N0")+" intervals",430,17,386,15,white,true,StringAlignment.Far);
         Label(started.ToString("dd MMM yyyy     HH:mm:ss"),448,43,368,12,muted,false,StringAlignment.Far);
         string[] names={"Average","Median","1% low","0.1% low"};
@@ -115,6 +115,8 @@ internal sealed class Plot {
         if(r.Data.Windowed)footer=r.Data.Summary?
             "Typical values are medians of logged windows. Dashes mean missing data. Time covers logged windows only.":
             "Full interval samples. Draw counts and the timeline use game log windows.";
+        if(r.ExcludedMs>0)footer=r.Exclusion+"   ·   "+(r.Data.Summary?"Median and lows are typical windows.":
+            r.Data.Windowed?"Time shows gameplay only.":"Gameplay time. Presents may include generated frames.");
         Label(footer,25,451,792,11.5f,muted);
     }
 }

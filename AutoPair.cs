@@ -117,8 +117,7 @@ internal static class AutoPair {
         if(frames==null || candidates.Count==0)return null;
         string paired=Path.Combine(original.Folder,"paired");
         var report=Reports.Save(paired,"Capture",0,start,"Paired capture","",frames,candidates.ToArray(),precise,automatic:true);
-        File.WriteAllBytes(Path.Combine(paired,"draw-ranges.png"),DetailPlot.Render(report,true));
-        File.WriteAllBytes(Path.Combine(paired,"time-ranges.png"),DetailPlot.Render(report,false));
+        DetailPlot.SaveRanges(report);
         return report;
     }
     internal static Result TryFind(Result original,string root,IEnumerable<string> folders=null) {

@@ -543,6 +543,98 @@ class Check {
             Console.WriteLine("Diagnostics shortcut, events, page navigation, image copy and save passed in both themes.");
         }
     }
+    static void GameplayMenu(string dir,string path) {
+        using(var d=new Dashboard(new SignInSetting("test",()=>null,v=>{}))) {
+            d.StartPosition=FormStartPosition.Manual;d.Location=new Point(-15000,-15000);
+            d.ShowInTaskbar=false;d.Foreground=()=>IntPtr.Zero;
+            d.ReportPrepared+=p=>{p.StartPosition=FormStartPosition.Manual;p.Location=d.Location;p.ShowInTaskbar=false;};
+            d.Show();Pump(100);d.Hide();
+            var raw=LogImport.Read(new[]{path},Capture.Root);
+            Assert(raw.GameplayView!=null,"Expected a pause in this test capture");
+            d.ShowReport(raw);Pump(150);
+            var f=Field<Form>(d,"report");
+            string export=Path.Combine(dir,"check-menu-export.png");
+            d.ChooseImagePath=(owner,file)=>export;
+            void Switch(string action) {
+                SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                var button=f.Controls.OfType<Button>().Single(b=>b.AccessibleName==action);
+                button.PerformClick();Pump(50);
+                var watch=Stopwatch.StartNew();
+                while(!button.Enabled && watch.ElapsedMilliseconds<30000)Pump(40);
+                Assert(button.Enabled,"UI timeout "+action);
+            }
+            void Verify(Result expected,bool detail) {
+                Assert(Field<string>(d,"last")==expected.Folder,"Incorrect active folder");
+                string name="gameplay-ui"+(detail?"-detail":"")+(expected==raw?"-full":"");
+                using(var bmp=new Bitmap(f.Width,f.Height)){f.DrawToBitmap(bmp,f.ClientRectangle);bmp.Save(Path.Combine(dir,name+".png"));}
+                Switch("Save image…");
+                Assert(File.ReadAllBytes(export).SequenceEqual(detail?DetailPlot.Render(expected,false):File.ReadAllBytes(expected.Graph)),
+                    "Wrong export "+name);
+            }
+            Verify(raw.GameplayView,false);
+            Switch("Full session");Verify(raw,false);
+            Switch("Gameplay only");Switch("Detailed frame rate data");Verify(raw.GameplayView,true);
+            Switch("Full session");Verify(raw,true);
+            Switch("Session overview");Verify(raw,false);
+            ExitFromTray(d);
+            Console.WriteLine("Gameplay and full session controls, overview and detailed exports passed.");
+        }
+    }
+    static void GameplayChecks(string dir,string[] input) {
+        var root=Directory.CreateDirectory(Path.Combine(dir,"menus-"+Guid.NewGuid().ToString("N").Substring(0,8))).FullName;
+        Console.WriteLine(root);
+        Result Test(string name,bool cap,bool low,bool counters=true,bool middle=false,bool draws=false,int quietSeconds=6) {
+            string path=Directory.CreateDirectory(Path.Combine(root,name)).FullName;
+            using(var w=new StreamWriter(Path.Combine(path,"frames.csv")))
+            using(var u=new StreamWriter(Path.Combine(path,"usage.csv"))) {
+                w.WriteLine("Application,ProcessID,SwapChainAddress,TimeInSeconds,msBetweenPresents,msBetweenDisplayChange,Dropped"+(draws?",DrawsPerFrame":""));
+                u.WriteLine("StartSeconds,EndSeconds,"+Utilization.Columns);
+                int elapsed=0;
+                for(int j=0;j<Math.Max(24,quietSeconds+8);j++) {
+                    bool menu=middle?j>=10 && j<16:j<quietSeconds;
+                    if(counters)u.WriteLine(j+","+(j+1)+(low && menu?",5,6,30,32":",53,87,70,90"));
+                    for(int k=0;k<50;k++) {
+                        int ms=(cap || menu)?20:k%2==0?16:24;
+                        if(!cap && !menu && j==18 && k==0)ms+=220;
+                        elapsed+=ms;
+                        w.WriteLine((draws?"leila.exe":"sample.exe")+",7,A,"+(elapsed/1000.0).ToString(System.Globalization.CultureInfo.InvariantCulture)+","+ms+","+ms+",0"+(draws?(menu?",630":",5000"):""));
+                    }
+                }
+            }
+            var data=Telemetry.Sibling(Path.Combine(path,"frames.csv"));
+            return Reports.Save(path,draws?"leila.exe":"sample.exe",7,DateTime.Now,"Test","",telemetry:data);
+        }
+        Assert(Test("steady",true,true).GameplayView==null,"Capped gameplay lost");
+        Assert(Test("busy",false,false).GameplayView==null,"Busy capped segment lost");
+        Assert(Test("missing",false,false,false).GameplayView==null,"Used frame times alone");
+        Assert(Test("brief",false,true,quietSeconds:1).GameplayView==null,"Removed brief cap");
+        Assert(Test("long",false,true,quietSeconds:68).GameplayView?.Presents.Count==400,"Long menu hid gameplay baseline");
+        Assert(Test("busy-leila",false,false,draws:true).GameplayView==null,"Ignored high GPU load");
+        var drawTest=Test("low-draw",false,false,false,true,true);
+        Assert(drawTest.GameplayView?.Data.Draw[0].S.Count==0 && drawTest.GameplayView.Data.Draw[5].S.Count==900 &&
+               drawTest.Data.Draw[0].S.Count==300,"Draw filter or raw data changed");
+        DetailPlot.SaveRanges(drawTest);
+        Assert(File.Exists(Path.Combine(drawTest.GameplayView.Folder,"draw-ranges.png")),"Filtered draw export missing");
+        var simulated=Test("middle",false,true,true,true);
+        var clean=simulated.GameplayView;
+        Assert(clean!=null && clean.Presents.Count==900 && clean.Presents.Peak==236 && clean.Display.Count==900 &&
+               clean.Data.Time.Sum(t=>t.S.Count)==900 && clean.Data.Usage.Mean(1)>86 && simulated.Presents.Count==1200,
+               "Pause boundaries, frame and display stats, CPU/GPU weights or hitches changed");
+        Console.WriteLine("Capped and GPU-busy gameplay, missing counters, pause, displayed frames and stutter checks passed.");
+        foreach(var path in input) {
+            var report=LogImport.Read(new[]{path},root);
+            var game=report.GameplayView;
+            Console.WriteLine(Path.GetFileName(path)+" "+report.Span+" "+report.Presents.Row("Full"));
+            if(game==null){Console.WriteLine("No exclusions");continue;}
+            Console.WriteLine(game.Folder+" "+game.Span+" "+game.Presents.Row("Estimated"));
+            foreach(var pair in new[]{report,game}) {
+                Assert(pair.Data.Time.Sum(t=>t.S.Count)==pair.Presents.Count,"Range count mismatch");
+                File.WriteAllBytes(Path.Combine(pair.Folder,"time-ranges.png"),DetailPlot.Render(pair,false));
+                using(var source=Image.FromFile(pair.Graph))
+                using(var preview=new Bitmap(source,1008,576))preview.Save(Path.Combine(pair.Folder,"preview.png"),System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+    }
     [STAThread] static void Main(string[] args) {
         SetProcessDPIAware();
         Application.EnableVisualStyles();
@@ -554,6 +646,8 @@ class Check {
         typeof(Capture).GetField("Root").SetValue(null,Path.Combine(dir,"Captures"));
         if(args.Contains("--desktop")) {Desktop(dir);return;}
         if(args.FirstOrDefault()=="--shaders"){ShaderChecks(profile,dir,args.Skip(1).ToArray());return;}
+        if(args.FirstOrDefault()=="--gameplay"){GameplayChecks(dir,args.Skip(1).ToArray());return;}
+        if(args.FirstOrDefault()=="--menu-ui"){GameplayMenu(dir,args[1]);return;}
         if(args.FirstOrDefault()=="--shader-ui"){ShaderMenu(dir,args[1]);return;}
         if(args.Contains("--updates")) {UpdateChecks(dir,profile);return;}
         if(args.FirstOrDefault()=="--feed"){LiveFeed(args[1]);return;}

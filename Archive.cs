@@ -97,8 +97,7 @@ internal static class CaptureArchive {
             using(var counters=usage==null?null:new Lines(usage))
             using(var reader=new Lines(frame)) {
                 var result=Reports.Save(folder,"Capture",0,start,"ZIP import","",null,games.ToArray(),precise,reader,frame.LastWriteTime.LocalDateTime,telemetry:Telemetry.Read(counters));
-                File.WriteAllBytes(Path.Combine(folder,"draw-ranges.png"),DetailPlot.Render(result,true));
-                File.WriteAllBytes(Path.Combine(folder,"time-ranges.png"),DetailPlot.Render(result,false));
+                DetailPlot.SaveRanges(result);
                 return result;
             }
         }

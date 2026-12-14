@@ -22,7 +22,7 @@ if((Get-FileHash vendor\PresentMon.exe).Hash -ne '809c339627136cb618b1c702a33004
 $flags+=@('Engine.cs','Main.cs','Background.cs','Plot.cs','Overlay.cs','Usage.cs','Telemetry.cs','Glass.cs','Analysis.cs','Import.cs','DetailPlot.cs','Archive.cs',"/r:$fx\System.IO.Compression.dll")
 $flags+=@('AutoPair.cs',"/r:$fx\System.Runtime.Serialization.dll","/r:$fx\System.Xml.dll")
 $flags+=@('Update.cs','UpdateUI.cs','/resource:Publisher.xml,Publisher.xml',"/r:$fx\System.Net.Http.dll")
-$flags+=@('ShaderLog.cs','ShaderReport.cs','ShaderUI.cs')
+$flags+=@('ShaderLog.cs','ShaderReport.cs','ShaderUI.cs','Gameplay.cs')
 if($CoreVersion){
  if($CoreVersion.Build -lt 0){throw 'Specify a three-part version.'}
  $ver=$CoreVersion.ToString(3)+'.0'

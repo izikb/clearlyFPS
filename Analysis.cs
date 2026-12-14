@@ -8,6 +8,8 @@ namespace clearlyFPS {
 internal sealed class LogWindow {
     // Only the first window needs the source of a matched log.
     internal string Source,Member;
+    internal bool Leila;
+    internal double Gpu=-1;
     public DateTime End;
     public int Draws=-1,Count;
     public double Duration,Median,P95,P99,Peak,One,Tenth;

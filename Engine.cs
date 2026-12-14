@@ -54,6 +54,10 @@ internal sealed class Result {
     public Stats Presents, Display;
     public string Folder, Game, Note, Frames, GameLog, Executable;
     internal string ShaderSource,ShaderMember;
+    internal Result GameplayView;
+    internal double ExcludedMs;
+    internal string Exclusion=>
+        (ExcludedMs/1000).ToString("0.0",CultureInfo.InvariantCulture)+" s of estimated menu or idle time excluded";
     public DateTime Started;
     public int Chains;
     public string Graph => Path.Combine(Folder,"results.png");
@@ -61,6 +65,7 @@ internal sealed class Result {
 }
 internal static class Reports {
     sealed class Chain {
+        public List<double> ScreenTimes=new List<double>();
         public List<double> App=new List<double>(), Screen=new List<double>();
         public List<double> Times=new List<double>();
         public List<int> Draws;
@@ -109,7 +114,7 @@ internal static class Reports {
                 }
                 if(displayed>=0 && (drop<0 || fields[offset+drop]=="0")) {
                     double y=Number(fields[offset+displayed]);
-                    if(y>0) c.Screen.Add(y);
+                    if(y>0){c.Screen.Add(y);c.ScreenTimes.Add(Number(fields[offset+when]));}
                 }
             }
         }
@@ -146,14 +151,17 @@ internal static class Reports {
         var analysis=Analysis.Raw(plot,best.App,best.Draws,companions!=null);
         if(telemetry.Count>0)telemetry.Apply(analysis,best.Times,best.App,best.Draws);
         analysis.Write(folder);
-        var result=new Result {Game=game,Folder=folder,Chains=chains.Count,Data=analysis,Presents=new Stats(best.App),
-                                Display=new Stats(best.Screen),Note=note.Trim()};
+        bool classify=telemetry.Count>0 || (best.Draws!=null && AutoPair.Eligible(game));
+        var result=new Result {Game=game,Folder=folder,Chains=chains.Count,Data=analysis,
+            Presents=new Stats(classify?best.App.ToList():best.App),
+            Display=new Stats(classify?best.Screen.ToList():best.Screen),Note=note.Trim()};
         result.Frames=packed==null?file:null;
         result.ShaderSource=matchedSource?.Source;
         result.ShaderMember=matchedSource?.Member;
         result.Started=started;
         try {plot.Save(result,started);}
         catch(Exception e) {result.Note=(result.Note+"\r\nGraph could not be saved. "+e.Message).Trim();}
+        if(classify)Gameplay.Attach(result,()=>Gameplay.Filter(result,best.Times,best.App,best.Draws,telemetry,best.Screen,best.ScreenTimes));
         using(var w=new StreamWriter(Path.Combine(folder,"summary.txt"),false,Encoding.UTF8)) {
             w.WriteLine("clearlyFPS     /     "+game+"     PID "+pid);
             w.WriteLine(started.ToString("yyyy-MM-dd HH:mm:ss zzz")+"     "+reason);
@@ -170,7 +178,8 @@ internal static class Reports {
             w.WriteLine("Displayed counts observed display changes when available. Neither row guarantees a real-render FPS count.");
             w.WriteLine("Average = 1000 / mean interval in ms. Median uses the median interval.");
             w.WriteLine("Lows use 1000 / mean of the slowest 1% or 0.1% of intervals, rounded up in count.");
-            w.WriteLine("A dash means fewer than 100 or 1,000 intervals respectively. Menus and stalls are included.");
+            w.WriteLine("A dash means fewer than 100 or 1,000 intervals respectively. This full session includes menus and stalls.");
+            if(result.GameplayView!=null)w.WriteLine("See gameplay for the filtered report. "+result.GameplayView.Exclusion+".");
             w.WriteLine("timeline.csv groups present intervals by end time into one-minute windows.");
             analysis.Usage?.Summary(w);
             if(result.Note.Length>0) w.WriteLine("\r\n"+result.Note);

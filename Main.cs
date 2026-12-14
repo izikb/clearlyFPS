@@ -13,7 +13,7 @@ using System.Windows.Forms;
 [assembly:AssemblyProduct("clearlyFPS")]
 [assembly:AssemblyDescription("Windows frame timing recorder")]
 #if !UPDATE_CORE
-[assembly:AssemblyVersion("2.6.1.0")]
+[assembly:AssemblyVersion("2.7.0.0")]
 #endif
 namespace clearlyFPS {
 internal sealed class Game {
@@ -324,10 +324,12 @@ internal sealed partial class Dashboard:GlassWindow {
     internal void ShowReport(Result r) {
         var popup=new GlassWindow(840,588){Text="clearlyFPS   /   Results",Icon=Icon};
         Chrome(popup,750,5);
-        var title=TextAt(popup,"Session results",24,3,195,37,10,dim,true);
-        var status=TextAt(popup,"4,200 × 2,400   ·   300 PPI",222,3,330,37,9.5f,dim);
-        byte[] png=File.Exists(r.Graph)?File.ReadAllBytes(r.Graph):null;
-        byte[] overview=png;
+        var title=TextAt(popup,"Session results",24,3,170,37,10,dim,true);
+        var status=TextAt(popup,"4,200 × 2,400   ·   300 PPI",202,3,193,37,9.5f,dim);
+        bool preferGameplay=true;
+        var first=r.GameplayView??r;
+        byte[] png=File.Exists(first.Graph)?File.ReadAllBytes(first.Graph):null;
+        last=first.Folder;
         bool detailed=false,draws=r.Data.Draw!=null,rendering=false;
         var picture=Put(popup,new PictureBox{SizeMode=PictureBoxSizeMode.Zoom},0,44,840,480);
         picture.Disposed+=(s,e)=>picture.Image?.Dispose();
@@ -356,14 +358,21 @@ internal sealed partial class Dashboard:GlassWindow {
             }
             TextAt(popup,r.Note,26,350,790,115,11,dim);
         }
-        GlassButton detail=null,range=null;
+        GlassButton detail=null,range=null,scope=null;
         Result matched=null;
         EnableDiagnostics(popup,()=>matched??r,()=>rendering);
         string page="";
-        async void SwitchPage(bool show,bool byDraw) {
+        void Scope(Result whole,Result active) {
+            scope.Visible=whole.GameplayView!=null;
+            scope.Text=active.ExcludedMs>0?"Full session":"Gameplay only";
+            scope.AccessibleName=scope.Text;
+            if(!detailed)title.Text=active.ExcludedMs>0?"Estimated gameplay":"Session results";
+            page=(active.ExcludedMs>0?"_gameplay":"")+(detailed?(draws?"_draws":"_time"):"");
+        }
+        async void SwitchPage(bool show,bool byDraw,bool changeScope=false) {
             if(rendering || popup.IsDisposed)return;
             rendering=true;
-            detail.Enabled=range.Enabled=false;
+            detail.Enabled=range.Enabled=scope.Enabled=false;
             status.Text="Preparing report…";
             try {
                 if(show && !detailed && matched==null && !r.Data.Linked &&
@@ -372,27 +381,33 @@ internal sealed partial class Dashboard:GlassWindow {
                     if(popup.IsDisposed)return;
                     if(matched!=null)byDraw=true;
                 }
-                var active=show && matched!=null?matched:r;
+                var whole=matched!=null && (show || (r.Frames!=null && r.GameplayView==null && matched.GameplayView!=null))?matched:r;
+                bool filtered=changeScope?!preferGameplay:preferGameplay;
+                var active=filtered?whole.GameplayView??whole:whole;
+                if(active.Data.Draw==null)byDraw=false;
                 bool selected=byDraw;
-                var next=show?await Task.Run(()=>DetailPlot.Render(active,selected)):overview;
+                var next=await Task.Run(()=>show?DetailPlot.Render(active,selected):File.ReadAllBytes(active.Graph));
                 if(popup.IsDisposed)return;
                 Preview(next);
                 last=active.Folder;
                 detailed=show;draws=byDraw;
-                page=show?(draws?"_draws":"_time"):"";
+                preferGameplay=filtered;
                 title.Text=show?(matched!=null?"Matched capture":"Detailed frame data"):"Session results";
+                Scope(whole,active);
                 detail.Text=show?"Session overview":"Detailed frame rate data";
                 detail.AccessibleName=detail.Text;
-                range.Visible=show && (active.Data.Draw!=null || active.Frames!=null);
+                range.Visible=show && (active.Data.Draw!=null || (matched==null && whole.Frames!=null && whole.Data.Draw==null));
                 range.Text=active.Data.Draw==null?"Link draw log":draws?"Time ranges":"Draw ranges";
                 range.AccessibleName=range.Text;
             } catch(Exception ex) {
                 if(!popup.IsDisposed)MessageBox.Show(popup,ex.Message,"Could not display frame data");
             } finally {
                 rendering=false;
-                if(!popup.IsDisposed){detail.Enabled=range.Enabled=true;status.Text="4,200 × 2,400   ·   300 PPI";}
+                if(!popup.IsDisposed){detail.Enabled=range.Enabled=scope.Enabled=true;status.Text="4,200 × 2,400   ·   300 PPI";}
             }
         }
+        scope=ActionAt(popup,"Full session",404,4,160,36,()=>SwitchPage(detailed,draws,true),"clock");
+        Scope(r,first);
         detail=ActionAt(popup,"Detailed frame rate data",22,535,213,42,()=>SwitchPage(!detailed,draws),"analysis");
         detail.Enabled=png!=null;
         range=ActionAt(popup,"Time ranges",575,4,156,36,async ()=>{
@@ -406,7 +421,7 @@ internal sealed partial class Dashboard:GlassWindow {
                 status.Text="Matching draw windows…";
                 var paired=await Task.Run(()=>LogImport.Read(new[]{r.Frames,file},clearlyFPS.Capture.Root));
                 if(popup.IsDisposed)return;
-                r=paired;last=r.Folder;overview=File.ReadAllBytes(r.Graph);
+                r=paired;last=r.Folder;
             } catch(Exception ex) {
                 if(!popup.IsDisposed)MessageBox.Show(popup,ex.Message,"Could not link draw log");
                 return;

@@ -7,6 +7,13 @@ using System.Linq;
 
 namespace clearlyFPS {
 internal static class DetailPlot {
+    public static void SaveRanges(Result full) {
+        foreach(var r in new[]{full,full.GameplayView}) {
+            if(r==null)continue;
+            if(r.Data.Draw!=null)File.WriteAllBytes(Path.Combine(r.Folder,"draw-ranges.png"),Render(r,true));
+            File.WriteAllBytes(Path.Combine(r.Folder,"time-ranges.png"),Render(r,false));
+        }
+    }
     public static byte[] Render(Result r,bool draws) {
         using(var image=new Bitmap(4200,2400,PixelFormat.Format24bppRgb))
         using(var bytes=new MemoryStream()) {
@@ -116,6 +123,7 @@ internal static class DetailPlot {
             draws?"Draw coverage    "+data.Matched.ToString("N0")+" / "+r.Presents.Count.ToString("N0"):
             data.Draw==null?"No draw counts in this file":"Six time ranges";
         if(usage!=null)footer="Usage shows averages and ↑ sampled peaks. Table CPU and GPU cover the game process.";
+        if(r.ExcludedMs>0)footer="Gameplay time   ·   "+r.Exclusion;
         Text(footer,24,448,558,11.4f,Glass.Muted);
         Text(info,562,448,254,11.4f,Glass.Ice,true,true);
     }

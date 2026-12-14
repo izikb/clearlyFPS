@@ -81,8 +81,8 @@ internal sealed class Telemetry {
     }
     // Align on frame timestamps. Weight by overlapping milliseconds so faster frames
     // do not count more heavily than slower frames in a CPU or GPU percentage.
-    public void Apply(Analysis analysis,List<double> times,List<double> ms,List<int> draws) {
-        analysis.Usage=Overall;
+    public void Apply(Analysis analysis,List<double> times,List<double> ms,List<int> draws,bool retainedOnly=false) {
+        analysis.Usage=retainedOnly?new Utilization():Overall;
         int cursor=0;double position=0,step=ms.Sum()/6;
         for(int i=0;i<ms.Count;i++) {
             double to=times[i],from=to-ms[i]/1000;
@@ -93,6 +93,7 @@ internal sealed class Telemetry {
                 var p=samples[j];
                 double duration=Math.Min(p.End,to)-Math.Max(p.Start,from);
                 time.Usage.Add(p.Values,duration);
+                if(retainedOnly)analysis.Usage.Add(p.Values,duration);
                 if(draws==null || draws[i]<0)continue;
                 analysis.Draw[Analysis.Band(draws[i])].Usage.Add(p.Values,duration);
                 if(draws[i]>=2500)analysis.Draw[5].Usage.Add(p.Values,duration);
