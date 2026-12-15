@@ -73,7 +73,7 @@ internal sealed class Analysis {
         using(var w=new StreamWriter(Path.Combine(folder,"breakdown.csv"))) {
             w.WriteLine("Group,Range,Intervals,AverageFPS,"+
                 (Summary?"TypicalMedianFPS,TypicalLow1FPS,TypicalLow0.1FPS,TypicalP95ms,TypicalP99ms":"MedianFPS,Low1FPS,Low0.1FPS,P95ms,P99ms")+
-                ",PeakMs,MeanMs,MeanDrawsPerMatchedFrame,"+Utilization.Columns);
+                ",PeakMs,MeanMs,MeanDrawsPerMatchedFrame,"+(Usage?.ReportColumns??Utilization.Columns));
             void WriteRows(string name,Row[] rows) {
                 foreach(var row in rows) {
                     var s=row.S;

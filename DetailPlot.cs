@@ -83,7 +83,7 @@ internal static class DetailPlot {
             for(int i=0;i<4;i++) {
                 int x=24+200*i;
                 Glass.Pane(g,x,181,192,38,12,false,raised:true);
-                Text(Utilization.Names[i],x+8,190,78,11.6f,i%2==0?Glass.Ice:violet,true);
+                Text(usage.Name(i),x+8,190,78,11.6f,i%2==0?Glass.Ice:violet,true);
                 Text(Utilization.Percent(usage.Mean(i)),x+84,190,52,13,Glass.White,true,true);
                 Text("↑ "+Utilization.Percent(usage.Peak[i]),x+134,190,52,10.4f,Glass.Muted,false,true);
             }
@@ -93,8 +93,9 @@ internal static class DetailPlot {
         string[] headers={"Intervals","Avg FPS","Median","1% low","0.1% low","Avg ms","P95 ms","P99 ms","Peak ms"};
         int[] ends={263,334,400,466,535,601,667,733,801};
         bool includeDraws=!draws && data.Draw!=null;
+        bool adapter=usage!=null && usage.Amd && !usage.QueueBusy;
         if(usage!=null) {
-            headers=new[]{"Frames","Avg FPS","Median","1% low","0.1% low","Avg ms","P95 ms","P99 ms","Peak ms","CPU","GPU"};
+            headers=new[]{"Frames","Avg FPS","Median","1% low","0.1% low","Avg ms","P95 ms","P99 ms","Peak ms","CPU",usage.QueueBusy?"Queue":adapter?"Adapter":"GPU"};
             ends=new[]{includeDraws?219:255,320,374,428,482,536,588,640,694,748,803};
             if(includeDraws)Text("Draws",219,235,48,10.6f,violet,true,true);
         } else
@@ -113,7 +114,7 @@ internal static class DetailPlot {
             if(includeDraws)Text(row.MeanDraws<0?"—":row.MeanDraws.ToString("N0"),usage==null?239:205,y,62,usage==null?12.5f:11.5f,violet,true,true);
             string[] values={s.Count.ToString("N0"),Stats.F(s.Avg),Stats.F(s.Median),Stats.F(s.One),Stats.F(s.Tenth),
                 Stats.F(s.Count==0?0:s.Total/s.Count),Stats.F(s.P95),Stats.F(s.P99),Stats.F(s.Peak)};
-            if(usage!=null)values=values.Concat(new[]{Utilization.Percent(row.Usage.Mean(0)),Utilization.Percent(row.Usage.Mean(1))}).ToArray();
+            if(usage!=null)values=values.Concat(new[]{Utilization.Percent(row.Usage.Mean(0)),Utilization.Percent(row.Usage.Mean(adapter?3:1))}).ToArray();
             for(int j=0;j<values.Length;j++)Text(values[j],ends[j]-(j==0?81:66),y,j==0?81:66,usage==null?12.5f:11.6f,
                 j==1||j==9?Glass.Ice:j==3||j==4||j==10?violet:Glass.White,highlight || j==1,true);
         }
@@ -124,6 +125,8 @@ internal static class DetailPlot {
             data.Draw==null?"No draw counts in this file":"Six time ranges";
         if(usage!=null)footer="Usage shows averages and ↑ sampled peaks. Table CPU and GPU cover the game process.";
         if(r.ExcludedMs>0)footer="Gameplay time   ·   "+r.Exclusion;
+        if(usage?.QueueBusy==true)footer="Leila queue busy estimate   ·   "+(r.ExcludedMs>0?r.Exclusion:"Hardware usage cannot be inferred from queue time.");
+        if(adapter)footer="Game CPU and adapter GPU (AMD)   ·   "+(r.ExcludedMs>0?r.Exclusion:"Per-process GPU unavailable during fallback.");
         Text(footer,24,448,558,11.4f,Glass.Muted);
         Text(info,562,448,254,11.4f,Glass.Ice,true,true);
     }

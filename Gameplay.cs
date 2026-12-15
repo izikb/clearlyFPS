@@ -94,7 +94,8 @@ internal static class Gameplay {
             var u=usage.Window(from,times[i-1]);
             // Allow small pacing jitter, not a low-rate slideshow or an isolated hitch.
             blocks.Add(new Block{From=from,To=times[i-1],Start=start,End=i,Ms=sum,
-                Draws=covered>=sum*.8?drawSum/covered:-1,Cpu=u.Mean(0),Gpu=u.Mean(1),Period=period,
+                Draws=covered>=sum*.8?drawSum/covered:-1,Cpu=u.Mean(0),
+                Gpu=usage.Overall.Amd && !usage.Overall.QueueBusy?u.Mean(3):u.Mean(1),Period=period,
                 CanBridge=count>=12 && sum<=1200 && sorted[count-1]<125 && Same(period,sum/count),
                 Stable=count>=12 && period>=2 && period<=42 && sorted[count-1]<125 &&
                     sorted.Count(x=>Math.Abs(x-period)<=Math.Max(.55,period*.055))>=count*.88});
@@ -148,7 +149,8 @@ internal static class Gameplay {
         Directory.CreateDirectory(game.Folder);
         data.Write(game.Folder);
         using(var w=new StreamWriter(Path.Combine(game.Folder,"activity.csv"))) {
-            w.WriteLine("SourceStartSeconds,SourceEndSeconds,EstimatedMenuOrIdle,FramePeriodMs,MeanDraws,CPUPercent,GPUPercent");
+            string gpu=data.Windowed || data.Usage?.QueueBusy==true?"LeilaQueueBusyPct":full.Data.Usage?.Amd==true?"AdapterGpuPct":"GameGpuPct";
+            w.WriteLine("SourceStartSeconds,SourceEndSeconds,EstimatedMenuOrIdle,FramePeriodMs,MeanDraws,CPUPercent,"+gpu);
             foreach(var b in blocks)w.WriteLine(string.Format(CultureInfo.InvariantCulture,"{0:F4},{1:F4},{2},{3:F3},{4},{5},{6}",
                 b.From,b.To,b.Excluded?1:0,b.Period,Utilization.Number(b.Draws),Utilization.Number(b.Cpu),Utilization.Number(b.Gpu)));
         }

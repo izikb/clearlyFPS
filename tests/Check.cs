@@ -689,6 +689,43 @@ class Check {
         Assert(starts==2,"Instance gate did not release on exit");
         Console.WriteLine("Concurrent launches, quiet sign-in, tray, minimized dashboard, results and clean restart passed.");
     }
+    static void UsageChecks(string dir,string[] files) {
+        var engines=new GpuEngines(7);
+        string a="_luid_0x00000000_0x00013ebf_phys_0_eng_";
+        engines.Add("pid_7"+a+"0_engtype_3D",0);
+        engines.Add("pid_7"+a+"2_engtype_Compute 0",3);
+        Assert(engines.Read()==3 && engines.GraphicsSilent && engines.Adapter==a.Substring(0,a.Length-4),"Silent clock detection");
+        engines.Add("pid_17"+a+"0_engtype_3D",8);
+        Assert(engines.Read()==8 && !engines.GraphicsSilent,"Other process has a working 3D counter");
+        var root=Directory.CreateDirectory(Path.Combine(dir,"usage-"+Guid.NewGuid().ToString("N").Substring(0,8))).FullName;
+        var windows=Enumerable.Range(0,6).Select(i=>new Telemetry.BusyWindow{From=i*5,To=i*5+4,Percent=90+i,Draws=4200}).ToList();
+        Telemetry Sample(string values)=>Telemetry.Read(new StringReader("StartSeconds,EndSeconds,"+Utilization.Columns+"\n0,30,"+values));
+        var working=Sample("52,89,64,92");
+        Assert(working.WithQueueEstimate(windows)==working,"Replaced healthy data");
+        var bad=Sample("52,3,64,4");
+        Assert(bad.WithQueueEstimate(windows.Take(3).ToList())==bad,"Insufficient evidence");
+        var derived=bad.WithQueueEstimate(windows);
+        Assert(derived.Overall.QueueBusy && derived.Overall.Mean(1)==92.5 && derived.Overall.Mean(3)<0 &&
+               derived.Window(4,5).Mean(1)<0 && derived.Overall.Mean(0)==52 && bad.Overall.Mean(1)==3,"Queue fallback lost CPU, filled gaps or changed source");
+        var hw=new Telemetry();
+        long end=30*Stopwatch.Frequency;
+        hw.Record(new UsageSampler.Reading(64,97,52,-1,0,end,true),0,end);
+        hw.Write(root);
+        var loaded=Telemetry.Sibling(Path.Combine(root,"frames.csv"));
+        Assert(loaded.Overall.Amd && loaded.Overall.Mean(1)<0 && loaded.Overall.Mean(3)==97,"AMD attribution or round trip");
+        var match=loaded.WithQueueEstimate(windows);
+        Assert(match.Overall.QueueBusy && match.Overall.Mean(3)==97 && match.Overall.Mean(1)==92.5,"Lost adapter measurement");
+        Console.WriteLine("GPU counter validation, source attribution, gaps, raw preservation and legacy imports passed.");
+        if(files.Length==0)return;
+        var report=LogImport.Read(files,root);
+        DetailPlot.SaveRanges(report);
+        Console.WriteLine(report.Folder);
+        foreach(var r in new[]{report,report.GameplayView})if(r!=null) {
+            Console.WriteLine(r.Span+" queue="+r.Data.Usage.QueueBusy+" "+r.Data.Usage.Csv);
+            using(var source=Image.FromFile(Path.Combine(r.Folder,"draw-ranges.png")))
+            using(var preview=new Bitmap(source,1008,576))preview.Save(Path.Combine(r.Folder,"check.png"),System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
     [STAThread] static void Main(string[] args) {
         if(args.FirstOrDefault()=="--instance-probe") {
             Program.RunOnce(args[1],args,()=>{Environment.Exit(11);return null;});
@@ -703,6 +740,7 @@ class Check {
         typeof(Capture).GetField("Home").SetValue(null,profile);
         typeof(Capture).GetField("Root").SetValue(null,Path.Combine(dir,"Captures"));
         if(args.Contains("--instance")) {InstanceChecks(profile);return;}
+        if(args.FirstOrDefault()=="--usage") {UsageChecks(dir,args.Skip(1).ToArray());return;}
         if(args.Contains("--chime")) {
             var wave=RecordingCue.Build();
             Assert(wave.Length==44+2*8640 && BitConverter.ToInt32(wave,24)==24000 &&
@@ -987,8 +1025,8 @@ class Check {
                 Until(()=>Report()!=null,"Timed report missing",15);
                 var first=Field<string>(ui,"last");
                 var samples=File.ReadAllLines(Path.Combine(first,"usage.csv")).Skip(1).ToArray();
-                Assert(samples.Length>=3 && samples.Length<=5 && samples.All(x=>x.Split(',').Length==6) &&
-                    samples.Any(x=>x.Split(',').All(part=>part.Length>0)),"Missing usage readings");
+                Assert(samples.Length>=3 && samples.Length<=5 && samples.All(x=>x.Split(',').Length==6 || x.Split(',').Length==7) &&
+                    samples.Any(x=>x.Split(',').Select((part,i)=>part.Length>0 || (i==3 && x.EndsWith(",AMD"))).All(ok=>ok)),"Missing usage readings");
                 Console.WriteLine("Timed recording usage "+samples[0]);
                 Assert(File.ReadAllText(Path.Combine(first,"summary.txt")).Contains("Game CPU") && File.ReadAllText(Path.Combine(first,"breakdown.csv")).Contains("GameCpuPct"),"Usage log columns");
                 var rows=File.ReadAllLines(Path.Combine(first,"frames.csv"));

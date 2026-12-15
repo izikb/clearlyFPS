@@ -129,15 +129,18 @@ internal static class Reports {
         }
         if(automatic && !AutoPair.Eligible(game))throw new InvalidDataException("Unrelated capture.");
         LogWindow matchedSource=null;
-        if(companions!=null)best.Draws=CaptureArchive.Align(best.Times,ref started,precise,companions,ref note,estimated,automatic,row=>matchedSource=row);
+        var busy=companions!=null && AutoPair.Eligible(game)?new List<Telemetry.BusyWindow>():null;
+        if(companions!=null)best.Draws=CaptureArchive.Align(best.Times,ref started,precise,companions,ref note,estimated,automatic,row=>matchedSource=row,busy);
         if(chains.Count>1) note+="\r\nMultiple swap chains detected. Only the busiest is summarized.";
         if(skipped>0) note+="\r\nUnmatched or incomplete CSV rows skipped: "+skipped;
         // Create the timeline before sorting the full interval lists.
         Directory.CreateDirectory(folder);
         telemetry=telemetry??(packed==null?Telemetry.Sibling(file):new Telemetry());
         if(telemetry.Count>0)telemetry.Write(folder);
+        // Preserve usage.csv verbatim in meaning. Only derived reports may use queue time.
+        if(busy!=null)telemetry=telemetry.WithQueueEstimate(busy);
         using(var w=new StreamWriter(Path.Combine(folder,"timeline.csv"),false,Encoding.UTF8)) {
-            w.WriteLine("StartSeconds,EndSeconds,PresentIntervals,AverageFPS,MedianFPS,Low1FPS,Low0.1FPS,"+Utilization.Columns);
+            w.WriteLine("StartSeconds,EndSeconds,PresentIntervals,AverageFPS,MedianFPS,Low1FPS,Low0.1FPS,"+telemetry.Overall.ReportColumns);
             for(int i=0;i<best.App.Count;) {
                 int j=i+1;
                 double start=Math.Floor(best.Times[i]/60)*60;

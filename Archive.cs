@@ -105,10 +105,10 @@ internal static class CaptureArchive {
 
     sealed class Period {
         public int N,Draws;
-        public double From,To;
+        public double From,To,Busy;
     }
     // All comparisons use elapsed seconds from the UTC anchor, including across DST changes.
-    internal static List<int> Align(List<double> times,ref DateTime started,bool precise,List<LogWindow>[] sources,ref string note,bool estimated,bool automatic=false,Action<LogWindow> onMatch=null) {
+    internal static List<int> Align(List<double> times,ref DateTime started,bool precise,List<LogWindow>[] sources,ref string note,bool estimated,bool automatic=false,Action<LogWindow> onMatch=null,List<Telemetry.BusyWindow> busy=null) {
         for(int i=0;i<times.Count;i++)
             if(times[i]>31536000 || (i>0 && times[i]<times[i-1]))throw new InvalidDataException("The capture needs ordered frame timestamps.");
         if(times.Last()<=0)throw new InvalidDataException("No valid frame timestamps.");
@@ -136,7 +136,7 @@ internal static class CaptureArchive {
                     if(Math.Abs(begin-last)<.015)begin=last;
                     if(begin<last-.015)throw new InvalidDataException("Overlapping windows in the game log. Use one unmodified session.");
                 }
-                periods.Add(new Period{From=begin,To=end,N=row.Count,Draws=row.Draws});
+                periods.Add(new Period{From=begin,To=end,N=row.Count,Draws=row.Draws,Busy=row.Leila?row.Gpu:-1});
             }
             if(periods.Count==0)continue;
             double offset=0;
@@ -192,6 +192,7 @@ internal static class CaptureArchive {
                 a=Math.Max(a+1,b);
             }
             var draws=Enumerable.Repeat(-1,times.Count).ToList();
+            var valid=new List<Telemetry.BusyWindow>();
             int tested=0,passed=0,matched=0;
             for(int k=0;k<periods.Count;k++) {
                 var p=periods[k];
@@ -203,12 +204,15 @@ internal static class CaptureArchive {
                     if(Math.Abs(end-first-p.N)>Math.Max(3,p.N*.03))continue;
                     passed++;
                 }
+                if(busy!=null && p.Busy>=0 && p.Busy<=100 && first<end && from>=0 && to<=times.Last())
+                    valid.Add(new Telemetry.BusyWindow{From=from,To=to,Percent=p.Busy,Draws=p.Draws});
                 for(int i=first;i<end;i++){draws[i]=p.Draws;matched++;}
             }
             if(matched==0 || (tested>0 && passed<.8*tested))continue;
             if(automatic && (tested<1 || passed<.95*tested || matched<times.Count*.75))continue;
             if(chosen!=null)throw new InvalidDataException("Multiple game logs match this recording. Keep only the correct game log in the ZIP.");
             chosen=draws;chosenOffset=offset;
+            busy?.AddRange(valid);
             onMatch?.Invoke(source[0]);
             info=string.Format(Inv,"Draw coverage    {0:N0} / {1:N0} intervals. Window-average draws, approximate alignment.\r\n"+
                 "Timing    {2}. Alignment adjustment {3:+0;-0;0} ms. Compatible full windows {4} / {5}. Boundary corrections {6}.",

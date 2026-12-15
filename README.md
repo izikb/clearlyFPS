@@ -25,6 +25,14 @@ The estimate runs after capture or during import. It looks for sustained, steady
 
 The filtered timeline joins retained intervals and shows the excluded duration. The gameplay subfolder includes activity.csv with the original measured times. Short pauses may remain and quiet scenes may be mistaken for menus. If the signals are inconclusive, you get the full session. The live overlay and original data stay unchanged.
 
+## CPU and GPU readings
+
+The overlay shows system CPU usage and GPU activity on the adapter used by the game. The detailed report separates game and system readings. Game CPU represents the process's share of total logical CPU capacity.
+
+When Windows reports zero 3D activity across the adapter, clearlyFPS checks the matching AMD device. If the driver reports substantially higher graphics activity, the overlay and **Adapter GPU** use the driver reading. **Game GPU** stays blank for these samples because the driver measures the whole GPU. The optional AdapterSource column in usage.csv identifies the source.
+
+With a matching Leila log, reports can show **Queue busy** when game GPU measurements are unavailable or consistently implausible. This estimates how often Leila had graphics or compute work queued. Historical hardware utilization cannot be recovered from queue times. Reprocessing can change which intervals qualify as estimated gameplay. **Full session** keeps every recorded frame.
+
 ## Updates
 
 Choose **Ask first** or **Enable auto-update** on first launch. You can change this anytime using **Auto-update** on the dashboard. Both modes check GitHub for releases. In **Ask first** mode, the app downloads a new version only after you approve it.
@@ -60,6 +68,7 @@ The source package includes the [official Intel PresentMon console](https://gith
 .\clearlyFPSCheck.exe --gameplay
 .\clearlyFPSCheck.exe --instance
 .\clearlyFPSCheck.exe --chime
+.\clearlyFPSCheck.exe --usage
 .\clearlyFPSCheck.exe --shaders
 .\clearlyFPSCheck.exe --integration
 ```
@@ -68,4 +77,4 @@ Add the optional `-Icon` switch to the build command to regenerate the bundled i
 
 Run `.\clearlyFPSCheck.exe --desktop` separately to check desktop compositing. This test briefly opens a visible window against a striped background, checks the status area against a sharp background color transition, compares the pixels outside all four corners with the original backdrop, checks how the two themes respond to color changes, moves the window and restores it from the tray. It saves images of the test window area in `tests\out`. Keep that area unobstructed for this test.
 
-To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.2.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.
+To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.3.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.
