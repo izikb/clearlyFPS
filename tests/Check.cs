@@ -703,6 +703,17 @@ class Check {
         typeof(Capture).GetField("Home").SetValue(null,profile);
         typeof(Capture).GetField("Root").SetValue(null,Path.Combine(dir,"Captures"));
         if(args.Contains("--instance")) {InstanceChecks(profile);return;}
+        if(args.Contains("--chime")) {
+            var wave=RecordingCue.Build();
+            Assert(wave.Length==44+2*8640 && BitConverter.ToInt32(wave,24)==24000 &&
+                   BitConverter.ToInt32(wave,40)==wave.Length-44,"Unexpected chime format");
+            var pcm=Enumerable.Range(0,8640).Select(i=>(int)BitConverter.ToInt16(wave,44+2*i)).ToArray();
+            Assert(pcm.First()==0 && pcm.Last()==0 && pcm.Take(2300).Max()>5000 &&
+                   pcm.Skip(2600).Max()>5000 && pcm.Max(x=>Math.Abs(x))<12000,"Chime envelope or level");
+            File.WriteAllBytes(Path.Combine(dir,"recording-start.wav"),wave);
+            Console.WriteLine("360 ms recording chime, peak "+pcm.Max(x=>Math.Abs(x))+" / 32767.");
+            return;
+        }
         if(args.Contains("--desktop")) {Desktop(dir);return;}
         if(args.FirstOrDefault()=="--shaders"){ShaderChecks(profile,dir,args.Skip(1).ToArray());return;}
         if(args.FirstOrDefault()=="--gameplay"){GameplayChecks(dir,args.Skip(1).ToArray());return;}
@@ -875,13 +886,18 @@ class Check {
             using(var b=new Bitmap(preview.Width,preview.Height)){preview.DrawToBitmap(b,new Rectangle(0,0,b.Width,b.Height));b.Save(Path.Combine(dir,"save-preview.png"));}
             NewTest(preview);Pump(150);
             Console.WriteLine("Save image button, cancellation and exact PNG copy verified.");
+            int cues=0;long cueAt=0;
+            ui.RecordingStarted=()=>{
+                Interlocked.Exchange(ref cueAt,Stopwatch.GetTimestamp());
+                if(Interlocked.Increment(ref cues)==2)throw new InvalidOperationException("Simulated audio failure");
+            };
             if(args.Length==0) {
   var b=Field<Button>(ui,"record");
   Field<ComboBox>(ui,"game").Text="clearlyFPS-fake-target.exe";
   SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
   b.PerformClick(); Pump(500); b.PerformClick();Pump(900);
   Console.WriteLine("button "+b.Text+" enabled "+b.Enabled+" state "+Field<Label>(ui,"state").Text+" live "+Field<Capture>(ui,"live"));
-  Assert(b.Text=="Start recording" && b.Enabled,"Cancel failed"); return;
+  Assert(b.Text=="Start recording" && b.Enabled && cues==0,"Cancel failed or sounded a chime"); return;
 }
             var proc=Field<ComboBox>(ui,"game");
             void Key(int number) {
@@ -955,6 +971,10 @@ class Check {
                 Assert(Live().Feed==feed && Field<Overlay>(ui,"strip")==strip && Workers()==1,"Monitor replaced by theme change");
                 Theme(ui,false);
                 Assert(Live().Feed==feed && Count()==before,"Theme switch started a capture");
+                Assert(cues==0,"Overlay triggered a chime");
+                Assert(Live().StartRecording(0,10),"Failed to start countdown");
+                Pump(250);Live().StopRecording();Pump(120);
+                Assert(cues==0 && Count()==before,"Cancelled countdown triggered a chime or log");
                 long start=Stopwatch.GetTimestamp();
                 Key(8);Pump(1800);
                 Assert(Live().Recording && !ui.Visible && Live().Feed==feed && Workers()==1,"Did not reuse monitor");
@@ -978,6 +998,7 @@ class Check {
                 double Hz=Stopwatch.Frequency;
                 var begin=(stamps.First()-start)/Hz;var end=(stamps.Last()-start)/Hz;
                 Assert(begin>=1 && begin<1.5 && end>5.6 && end<=6.15 && double.Parse(rows[1].Split(',')[time],System.Globalization.CultureInfo.InvariantCulture)<0.5,"Incorrect recording window");
+                Assert(cues==1 && Interlocked.Read(ref cueAt)>=stamps.First(),"Chime missing, repeated or too early");
                 Assert(Workers()==1 && !Live().Recording && Live().Feed==feed && feed.Snapshot().Count>stamps.Length,"Monitor interrupted");
                 Console.WriteLine("Shared trace with 1 s delay, 5 s benchmark. First and last sample {0:F3} to {1:F3} s. Overlay still running.",begin,end);
                 NewTest(Report());Pump(200);
@@ -990,6 +1011,7 @@ class Check {
                 Until(()=>Report()!=null,"Manual stop while monitoring");
                 Assert(Live().Feed==feed && Workers()==1 && Count()==before+2,"Second report interrupted monitor");
                 Assert(!sample.HasExited && !stopItem.Enabled,"End session closed the game or remained active");
+                Assert(cues==2,"No new cue on shared trace or audio failure interrupted recording");
                 Console.WriteLine("Tray End session kept the game and overlay running and made a separate report.");
                 NewTest(Report());Pump(150);
                 Key(7);Until(()=>Live()==null,"F7 failed to stop idle trace");
@@ -1018,6 +1040,7 @@ class Check {
                 Key(7);Until(()=>Live()?.Feed?.Snapshot()!=null,"No live feed before game exit");
                 Until(()=>Live()==null,"Monitor game exit",32);
                 Assert(sample.HasExited && Report()==null && Workers()==0 && Count()==before+3,"Standalone game exit created report");
+                Assert(cues==3,"Hidden capture, monitor toggle or game exit chime count");
                 Console.WriteLine("Game exit from overlay alone left no trace or report.");
             }
             var list=Path.Combine(profile,"games.txt");
@@ -1057,6 +1080,8 @@ class Check {
                 Console.WriteLine("Overlapping EXEs resolved to focused or newest instance. Default overlay started.");
                 Until(()=>Live()==null && Report()!=null,"Game close report missing",16);
                 Assert(Count()==before+5 && Workers()==0 && Field<Overlay>(ui,"strip")==null,"Game exit cleanup");
+                Assert(cues==5,"Expected one cue for each successful recording");
+                Console.WriteLine("Five recording cues verified, with silent monitoring and cancelled delay.");
                 Console.WriteLine("Game exit from both modes generated exactly one report and closed the overlay.");
                 NewTest(Report());Pump(250);
             }

@@ -188,6 +188,37 @@ internal static class Reports {
         return result;
     }
 }
+internal static class RecordingCue {
+    // A short, soft rising fifth. Keep the same sound in the portable app and
+    // the update DLL without depending on external audio files or the shell.
+    static readonly Lazy<byte[]> Wave=new Lazy<byte[]>(Build);
+    internal static byte[] Build() {
+        const int rate=24000, samples=rate*36/100;
+        double Note(double t,double frequency,double length) {
+            if(t<=0 || t>=length)return 0;
+            double phase=2*Math.PI*frequency*t;
+            double envelope=Math.Min(1,t/.007)*Math.Exp(-13*t)*Math.Min(1,(length-t)/.045);
+            return envelope*(Math.Sin(phase)+.12*Math.Sin(2*phase)+.045*Math.Sin(3*phase));
+        }
+        using(var stream=new MemoryStream(44+2*samples))
+        using(var writer=new BinaryWriter(stream)) {
+            writer.Write(Encoding.ASCII.GetBytes("RIFF"));writer.Write(36+2*samples);
+            writer.Write(Encoding.ASCII.GetBytes("WAVEfmt "));writer.Write(16);
+            writer.Write((short)1);writer.Write((short)1);writer.Write(rate);writer.Write(2*rate);
+            writer.Write((short)2);writer.Write((short)16);
+            writer.Write(Encoding.ASCII.GetBytes("data"));writer.Write(2*samples);
+            for(int i=0;i<samples;i++) {
+                double t=i/(double)rate;
+                writer.Write((short)(8200*(Note(t,587.33,.20)+.88*Note(t-.105,880,.255))));
+            }
+            return stream.ToArray();
+        }
+    }
+    [System.Runtime.InteropServices.DllImport("winmm.dll",EntryPoint="PlaySoundW",ExactSpelling=true)]
+    static extern bool PlaySound(byte[] data,IntPtr module,uint flags);
+    // Synchronous on a worker so the buffer remains pinned until playback ends.
+    internal static void Play()=>PlaySound(Wave.Value,IntPtr.Zero,0x0004 | 0x0002); // MEMORY | NODEFAULT
+}
 internal sealed class Capture : IDisposable {
     // Wait directly on process handles. No periodic polling during capture.
     sealed class ExitSignal : WaitHandle {
@@ -202,6 +233,7 @@ internal sealed class Capture : IDisposable {
     public string TargetName {get;private set;}
     public DateTime? Started {get;private set;}
     public Action<string> FramesConfirmed;
+    internal Action RecordingStarted;
     string executable;
     int validFrames,pidFromEnd;
     string targetId;
@@ -317,6 +349,7 @@ internal sealed class Capture : IDisposable {
         public DateTime Date;
         public string Reason,Folder;
         public StreamWriter Csv;
+        public bool StartNotified;
         public Exception Error;
     }
     public bool SetMonitor(bool on) {
@@ -419,6 +452,16 @@ internal sealed class Capture : IDisposable {
                     }
                     parts[parts.Length-secondsFromEnd]=((stamp-b.Start)/(double)Hz).ToString("F9",CultureInfo.InvariantCulture);
                     b.Csv.WriteLine(string.Join(",",parts));
+                    // PresentMon can drain buffered rows after stop. Only confirm
+                    // a valid interval while this specific recording is still live.
+                    if(!b.StartNotified && recording && ms>0 && parts.Length>=pidFromEnd &&
+                       parts[parts.Length-pidFromEnd]==targetId && Now<b.End) {
+                        b.StartNotified=true;
+                        var notify=RecordingStarted;
+                        if(notify!=null)ThreadPool.QueueUserWorkItem(_=>{
+                            try {notify();} catch(Exception) { /* Audio is optional. */ }
+                        });
+                    }
                 } catch(Exception err) {
                     b.Error=err;EndRecording("Write failed"); changed.Set();
                 }

@@ -13,7 +13,7 @@ using System.Windows.Forms;
 [assembly:AssemblyProduct("clearlyFPS")]
 [assembly:AssemblyDescription("Windows frame timing recorder")]
 #if !UPDATE_CORE
-[assembly:AssemblyVersion("2.7.1.0")]
+[assembly:AssemblyVersion("2.7.2.0")]
 #endif
 namespace clearlyFPS {
 internal sealed class Game {
@@ -99,6 +99,7 @@ internal sealed partial class Dashboard:GlassWindow {
     Form report;
     internal event Action<Form> ReportPrepared;
     Capture live;
+    internal Action RecordingStarted=RecordingCue.Play;
     bool closing,hotkey;
     string last;
     const string Auto="Foreground game";
@@ -536,7 +537,7 @@ internal sealed partial class Dashboard:GlassWindow {
             SyncControls();
             return;
         }
-        var config=new Capture{Displayed=display.Checked};
+        var config=new Capture{Displayed=display.Checked,RecordingStarted=RecordingStarted};
         try {
             choosing=true;
             string entered=game.Text.Trim();
