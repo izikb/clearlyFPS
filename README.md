@@ -6,6 +6,8 @@ A lightweight Windows frame rate recorder with an optional overlay and detailed 
 
 Download the portable EXE and run it. The dashboard shows the active version. The DLL and manifest are for the built-in updater.
 
+Starting with 2.7.1, clearlyFPS runs once per user in each Windows session. Opening another updated copy restores the existing dashboard or results window. A duplicate Windows sign-in launch stays quiet. When upgrading, exit any older copies from the tray once.
+
 ## Record a benchmark
 
 1. Open clearlyFPS and switch to your game. The overlay appears automatically for detected games. Use **F7** to toggle it.
@@ -54,6 +56,7 @@ The source package includes the [official Intel PresentMon console](https://gith
 .\clearlyFPSCheck.exe
 .\clearlyFPSCheck.exe --imports
 .\clearlyFPSCheck.exe --gameplay
+.\clearlyFPSCheck.exe --instance
 .\clearlyFPSCheck.exe --shaders
 .\clearlyFPSCheck.exe --integration
 ```
@@ -62,4 +65,4 @@ Add the optional `-Icon` switch to the build command to regenerate the bundled i
 
 Run `.\clearlyFPSCheck.exe --desktop` separately to check desktop compositing. This test briefly opens a visible window against a striped background, checks the status area against a sharp background color transition, compares the pixels outside all four corners with the original backdrop, checks how the two themes respond to color changes, moves the window and restores it from the tray. It saves images of the test window area in `tests\out`. Keep that area unobstructed for this test.
 
-To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.0.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.
+To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.1.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.

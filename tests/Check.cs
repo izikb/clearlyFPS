@@ -635,7 +635,65 @@ class Check {
             }
         }
     }
+    static void InstanceChecks(string profile) {
+        string name=@"Local\clearlyFPS.Test."+Guid.NewGuid().ToString("N");
+        var startup=new[]{SignInSetting.Argument};
+        Exception failure=null;
+        void Launch(string extra="",int count=1) {
+            var probes=Enumerable.Range(0,count).Select(i=>Process.Start(new ProcessStartInfo(
+                Application.ExecutablePath,"--instance-probe "+name+" "+extra) {
+                UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden})).ToArray();
+            foreach(var p in probes)using(p)Assert(p.WaitForExit(8000) && p.ExitCode==0,"Duplicate launch opened a second instance");
+        }
+        void Restored(Form f) {
+            var watch=Stopwatch.StartNew();
+            while((!f.Visible || f.WindowState!=FormWindowState.Normal) && watch.ElapsedMilliseconds<4000)Pump(30);
+            Assert(f.Visible && f.WindowState==FormWindowState.Normal,"Existing window did not restore");
+        }
+        int starts=0;
+        void Start() {
+            Program.RunOnce(name,startup,()=>{
+                starts++;
+                if(starts==1)Launch(count:3); // Before there is even a dashboard handle.
+                var ui=Program.CreateDashboard(startup,new SignInSetting("test",()=>null,v=>{}));
+                ui.Foreground=()=>IntPtr.Zero;ui.ShowInTaskbar=false;
+                ui.StartPosition=FormStartPosition.Manual;ui.Location=new Point(-15000,-15000);
+                ui.ReportPrepared+=p=>{p.StartPosition=FormStartPosition.Manual;p.Location=ui.Location;p.ShowInTaskbar=false;};
+                ui.Shown+=(s,e)=>ui.BeginInvoke((Action)(()=>{
+                    try {
+                        if(starts==2){Assert(!ui.Visible,"Unexpected restore on restart");return;}
+                        Restored(ui);
+                        var tray=Field<NotifyIcon>(ui,"tray");
+                        ui.Close();Pump(100);
+                        Launch("--startup");Pump(250);
+                        Assert(!ui.Visible && tray.Visible,"Duplicate sign-in woke dashboard");
+                        Launch();Restored(ui);
+                        ui.WindowState=FormWindowState.Minimized;Pump(100);
+                        Launch();Restored(ui);
+                        ui.Hide();
+                        var empty=new Stats(new System.Collections.Generic.List<double>());
+                        ui.ShowReport(new Result{Folder=profile,Data=new Analysis(),Presents=empty,Display=empty,Note="Test"});
+                        var results=Field<Form>(ui,"report");
+                        results.Close();Pump(100);
+                        Assert(!results.Visible,"Report was not hidden");
+                        Launch();Restored(results);
+                        Assert(!ui.Visible && Field<NotifyIcon>(ui,"tray")==tray && tray.Visible,"Replaced dashboard or tray icon");
+                    } catch(Exception ex){failure=ex;}
+                    finally {Field<ContextMenuStrip>(ui,"menu").Items.Cast<ToolStripItem>().Single(i=>i.Text=="Exit clearlyFPS").PerformClick();}
+                }));
+                return ui;
+            });
+            if(failure!=null)throw failure;
+        }
+        Start();Start();
+        Assert(starts==2,"Instance gate did not release on exit");
+        Console.WriteLine("Concurrent launches, quiet sign-in, tray, minimized dashboard, results and clean restart passed.");
+    }
     [STAThread] static void Main(string[] args) {
+        if(args.FirstOrDefault()=="--instance-probe") {
+            Program.RunOnce(args[1],args,()=>{Environment.Exit(11);return null;});
+            return;
+        }
         SetProcessDPIAware();
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -644,6 +702,7 @@ class Check {
         var profile=Directory.CreateDirectory(Path.Combine(dir,"profile-"+Guid.NewGuid().ToString("N"))).FullName;
         typeof(Capture).GetField("Home").SetValue(null,profile);
         typeof(Capture).GetField("Root").SetValue(null,Path.Combine(dir,"Captures"));
+        if(args.Contains("--instance")) {InstanceChecks(profile);return;}
         if(args.Contains("--desktop")) {Desktop(dir);return;}
         if(args.FirstOrDefault()=="--shaders"){ShaderChecks(profile,dir,args.Skip(1).ToArray());return;}
         if(args.FirstOrDefault()=="--gameplay"){GameplayChecks(dir,args.Skip(1).ToArray());return;}

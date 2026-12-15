@@ -13,7 +13,7 @@ using System.Windows.Forms;
 [assembly:AssemblyProduct("clearlyFPS")]
 [assembly:AssemblyDescription("Windows frame timing recorder")]
 #if !UPDATE_CORE
-[assembly:AssemblyVersion("2.7.0.0")]
+[assembly:AssemblyVersion("2.7.1.0")]
 #endif
 namespace clearlyFPS {
 internal sealed class Game {
@@ -651,13 +651,48 @@ public static class Program {
 #endif
         RunApp(args);
     }
+    // The first process owns the named event for its entire message loop. A
+    // signal sent during startup remains pending until the dashboard is ready.
+    internal static void RunOnce(string name,string[] args,Func<Dashboard> create) {
+        System.Threading.EventWaitHandle wake;
+        bool first;
+        try {
+            wake=new System.Threading.EventWaitHandle(false,System.Threading.EventResetMode.AutoReset,name,out first);
+        } catch(UnauthorizedAccessException) {
+            // An elevated copy may already own the event.
+            return;
+        }
+        using(wake) {
+            if(!first) {
+                if(!args.Contains(SignInSetting.Argument,StringComparer.OrdinalIgnoreCase))wake.Set();
+                return;
+            }
+            using(var dashboard=create()) {
+                System.Threading.RegisteredWaitHandle listener=null;
+                dashboard.Shown+=(s,e)=>{
+                    listener=System.Threading.ThreadPool.RegisterWaitForSingleObject(wake,(state,timeout)=>{
+                        try {dashboard.BeginInvoke((Action)dashboard.RestoreWindow);}
+                        catch(InvalidOperationException) {} // Already shutting down.
+                    },null,System.Threading.Timeout.Infinite,false);
+                };
+                try {Application.Run(dashboard);}
+                finally {listener?.Unregister(null);}
+            }
+        }
+    }
     public static void RunApp(string[] args) {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-        ImportPreferences(Capture.Home,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FrameLedger"));
-        var dashboard=CreateDashboard(args,new SignInSetting());
-        dashboard.UseUpdates=true;
-        Application.Run(dashboard);
+        // Keep this identity stable across versions, EXE copies and signed updates.
+        string name;
+        using(var user=System.Security.Principal.WindowsIdentity.GetCurrent())
+            name=@"Local\clearlyFPS.Show."+user.User.Value;
+        RunOnce(name,args,()=>{
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            ImportPreferences(Capture.Home,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FrameLedger"));
+            var dashboard=CreateDashboard(args,new SignInSetting());
+            dashboard.UseUpdates=true;
+            return dashboard;
+        });
     }
 }
 }
