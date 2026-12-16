@@ -18,7 +18,9 @@ internal static class Gameplay {
     }
     sealed class Block {
         public int Start,End;
-        public double From,To,Ms,Period,Cpu=-1,Gpu=-1,Draws=-1;
+        public double From,To,Ms,Period,Cpu=-1,Gpu=-1,Draws=-1,Heap=-1;
+        public double HeapSum,HeapSeconds,InnerSum,InnerSeconds;
+        public string Evidence;
         public bool Stable,Light,Quiet,Excluded,CanBridge,Background;
         public int Fast;
     }
@@ -27,6 +29,29 @@ internal static class Gameplay {
         return v.Length==0?-1:v[(v.Length-1)*85/100];
     }
     static bool Same(double x,double y)=>x>0 && Math.Abs(x-y)<=x*.035;
+    // The heap log is a separate, roughly one-second signal. Use actual
+    // overlap, ignoring gaps rather than carrying stale counters forward.
+    static void MatchHeap(List<Block> blocks,DateTime anchor,List<LogWindow.HeapSample> samples) {
+        if(samples==null)return;
+        int first=0;
+        for(int i=1;i<samples.Count;i++) {
+            double from=(samples[i-1].EndUtc-anchor).TotalSeconds,to=(samples[i].EndUtc-anchor).TotalSeconds;
+            if(to-from<.5 || to-from>1.5)continue;
+            while(first<blocks.Count && blocks[first].To<=from)first++;
+            for(int k=first;k<blocks.Count && blocks[k].From<to;k++) {
+                var b=blocks[k];
+                double overlap=Math.Min(to,b.To)-Math.Max(from,b.From);
+                b.HeapSum+=overlap*samples[i].Ranges;b.HeapSeconds+=overlap;
+                // A sample crossing either edge can include thousands of
+                // gameplay updates. Prefer complete samples inside a burst.
+                if(from>=b.From && to<=b.To) {
+                    b.InnerSum+=overlap*samples[i].Ranges;b.InnerSeconds+=overlap;
+                }
+            }
+        }
+        foreach(var b in blocks)if(b.HeapSeconds>0 && b.HeapSeconds*1000>=b.Ms*.75)
+            b.Heap=b.InnerSeconds>0?b.InnerSum/b.InnerSeconds:b.HeapSum/b.HeapSeconds;
+    }
     static bool Detect(List<Block> blocks,bool leila) {
         // Use varying sections as the reference even if the recording spent
         // most of its time waiting at a menu.
@@ -52,14 +77,27 @@ internal static class Gameplay {
         // considerably. Require a slower gameplay baseline and independent load evidence.
         if(leila) {
             double normal=High(work.Where(b=>!b.Light && b.Ms>=500).Select(b=>b.Period));
+            double heap=High(work.Where(b=>b.Ms>=500).Select(b=>b.Heap));
+            bool FewUpdates(Block b)=>heap>=1000 && b.Heap>=0 && b.Heap<=Math.Min(350,heap*.15);
             foreach(var b in blocks)if(b.Fast!=0 && !b.Background) {
-                double rate=(b.End-b.Start)*1000/b.Ms;
+                double rate=b.End>b.Start?(b.End-b.Start)*1000/b.Ms:1000/b.Period;
                 bool burst=b.Fast==2 && b.Ms>=250 && rate>=450;
                 bool paced=b.Fast==1 && b.Ms>=1950 && Math.Abs(rate-125)<=3.5;
                 bool sparse=draw>=2500 && b.Draws>=0 && b.Draws<=Math.Min(1600,draw*.45);
                 bool reduced=gpu>=75 && b.Gpu>=0 && b.Gpu<=gpu*.81;
                 bool quiet=cpu>=8 && b.Cpu>=0 && b.Cpu<=cpu*.79;
-                if((burst || paced) && normal*rate>=1900 &&
+                if(normal*rate<1900)continue;
+                // A GPU can remain busy drawing the menu. Corroborate a
+                // sustained jump with matched Leila work and CPU readings.
+                bool fastMenu=b.Fast==1 && b.Ms>=750 && Math.Abs(rate-125)<=(b.Ms<1950?7:10);
+                bool lowWork=FewUpdates(b);
+                bool heapEvidence=lowWork && (sparse || (quiet && b.Draws<=draw*.60));
+                bool cpuEvidence=sparse && quiet && (reduced || (b.Heap>=0 && b.Heap<heap*.10) ||
+                    (b.Heap<0 && (paced || burst)));
+                if((fastMenu || burst) && b.Draws>=0 && (heapEvidence || cpuEvidence)) {
+                    b.Excluded=true;
+                    b.Evidence=heapEvidence?"Leila fast menu (heap activity)":"Leila fast menu (draws and CPU)";
+                } else if((burst || paced) &&
                     ((reduced && (quiet || sparse)) || (sparse && b.Gpu<0)))b.Excluded=true;
             }
         }
@@ -118,6 +156,18 @@ internal static class Gameplay {
         // A short scheduling gap can split the same sub-2 ms burst in two.
         for(int i=1;i+1<flags.Length;i++)if(flags[i]<2 && flags[i-1]==2 && flags[i+1]==2 &&
             times[i+1]-times[i-1]<.025)flags[i]=2;
+        // A 16-frame average can pull slower gameplay intervals into either
+        // edge. Keep those intervals, including the first hitch on resume.
+        for(int i=0;i<flags.Length;) {
+            int end=i+1;
+            while(end<flags.Length && flags[end]==flags[i])end++;
+            if(flags[i]==1 || flags[i]==2) {
+                double limit=flags[i]==1?13:4;
+                for(int j=i;j<end && intervals[j]>limit;j++)flags[j]=0;
+                for(int j=end-1;j>=i && intervals[j]>limit;j--)flags[j]=0;
+            }
+            i=end;
+        }
         return flags;
     }
     static List<Block> Frames(List<double> times,List<double> intervals,List<int> draws,Telemetry usage,bool leila) {
@@ -152,11 +202,12 @@ internal static class Gameplay {
         return blocks;
     }
     internal static Result Filter(Result full,List<double> times,List<double> intervals,List<int> draws,
-        Telemetry usage,List<double> display,List<double> displayTimes) {
+        Telemetry usage,List<double> display,List<double> displayTimes,List<LogWindow.HeapSample> heap=null) {
         bool leila=AutoPair.Eligible(full.Game);
         if(usage.Away.Count==0 && ((usage.Count==0 && (!leila || draws==null)) || intervals.Count<120 || times.Last()<7))return null;
         for(int i=1;i<times.Count;i++)if(times[i]<times[i-1])return null;
         var blocks=Frames(times,intervals,draws,usage,leila);
+        if(leila)MatchHeap(blocks,full.Started.ToUniversalTime(),heap);
         if(!Detect(blocks,leila))return null;
         if(blocks.All(b=>b.Excluded)) {
             full.Note=(full.Note+"\r\nNo measurable gameplay remained after focus and menu filtering. Showing the full session.").Trim();
@@ -183,16 +234,30 @@ internal static class Gameplay {
     internal static Result FilterWindows(Result full,List<LogWindow> rows) {
         if(!rows.Any(w=>w.Leila))return null;
         var blocks=new List<Block>();double t=0;
+        var anchor=full.Started.ToUniversalTime();
+        bool timed=rows[0].Heap!=null && rows.All(r=>r.End!=default);
         foreach(var w in rows) {
             var period=w.Duration/w.Count;
             double fps=1000/period;
             bool capped=new[]{24,30,40,45,50,60,72,75,90,100,120,144,165,180,240}.Any(x=>Math.Abs(fps-x)<.35);
+            if(timed)t=(w.End.ToUniversalTime()-anchor).TotalSeconds-w.Duration/1000;
+            // The average of a mixed window can be dominated by a short
+            // loading burst. Require either a fast tail or almost no draws.
+            bool mostlyFast=w.Median>0 && w.Median<=period*1.4 && w.P95>0 && w.P95<period*2.3;
+            bool almostEmpty=w.Draws>=0 && w.Draws<=200 && timed;
+            bool fast=w.Leila && (mostlyFast || almostEmpty) && (Math.Abs(fps-125)<=5 || fps>=450);
             blocks.Add(new Block{From=t,To=t+w.Duration/1000,Ms=w.Duration,Period=period,
+                Fast=fast?(fps>=450?2:1):0,
                 Draws=w.Draws,Gpu=w.Gpu,Stable=w.Leila && capped && w.Median>0 &&
                     Same(period,w.Median) && w.P95>0 && w.P95<period*1.14});
             t+=w.Duration/1000;
         }
-        if(!Detect(blocks,true))return null;
+        if(timed) {
+            MatchHeap(blocks,anchor,rows[0].Heap);
+            t=0;
+            foreach(var b in blocks){b.From=t;t+=b.Ms/1000;b.To=t;}
+        }
+        if(!Detect(blocks,true) || blocks.All(b=>b.Excluded))return null;
         var data=Analysis.Windows(rows.Where((w,i)=>!blocks[i].Excluded).ToList(),out var stats);
         return Save(full,blocks,data,stats,full.Display);
     }
@@ -204,10 +269,10 @@ internal static class Gameplay {
         data.Write(game.Folder);
         using(var w=new StreamWriter(Path.Combine(game.Folder,"activity.csv"))) {
             string gpu=data.Windowed || data.Usage?.QueueBusy==true?"LeilaQueueBusyPct":full.Data.Usage?.Amd==true?"AdapterGpuPct":"GameGpuPct";
-            w.WriteLine("SourceStartSeconds,SourceEndSeconds,EstimatedMenuOrIdle,FramePeriodMs,MeanDraws,CPUPercent,"+gpu+",Reason");
-            foreach(var b in blocks)w.WriteLine(string.Format(CultureInfo.InvariantCulture,"{0:F4},{1:F4},{2},{3:F3},{4},{5},{6},{7}",
+            w.WriteLine("SourceStartSeconds,SourceEndSeconds,EstimatedMenuOrIdle,FramePeriodMs,MeanDraws,CPUPercent,"+gpu+",Reason,LeilaHeapRangesPerFrame");
+            foreach(var b in blocks)w.WriteLine(string.Format(CultureInfo.InvariantCulture,"{0:F4},{1:F4},{2},{3:F3},{4},{5},{6},{7},{8}",
                 b.From,b.To,b.Excluded?1:0,b.Period,Utilization.Number(b.Draws),Utilization.Number(b.Cpu),Utilization.Number(b.Gpu),
-                b.Background?"Out of focus":b.Excluded?"Estimated menu or idle":""));
+                b.Background?"Out of focus":b.Evidence??(b.Excluded?"Estimated menu or idle":""),Utilization.Number(b.Heap)));
         }
         using(var w=new StreamWriter(Path.Combine(game.Folder,"summary.txt"))) {
             w.WriteLine("Estimated gameplay   /   "+game.Game);

@@ -78,7 +78,7 @@ internal static class Reports {
         return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out x) && x>0 && !double.IsInfinity(x) ? x : 0;
     }
     public static Result Save(string folder,string game,int pid,DateTime started,string reason,string note,
-        string source=null,List<LogWindow>[] companions=null,bool precise=false,TextReader packed=null,DateTime modified=default,bool automatic=false,Telemetry telemetry=null) {
+        string source=null,List<LogWindow>[] companions=null,bool precise=false,TextReader packed=null,DateTime modified=default,bool automatic=false,Telemetry telemetry=null,string executable=null) {
         var chains=new Dictionary<string,Chain>();
         string file=source??Path.Combine(folder,"frames.csv");
         const string empty="No frames captured. Select the game process that renders the window and keep it visible during capture.";
@@ -130,8 +130,21 @@ internal static class Reports {
         }
         if(automatic && !AutoPair.Eligible(game))throw new InvalidDataException("Unrelated capture.");
         LogWindow matchedSource=null;
-        var busy=companions!=null && AutoPair.Eligible(game)?new List<Telemetry.BusyWindow>():null;
-        if(companions!=null)best.Draws=CaptureArchive.Align(best.Times,ref started,precise,companions,ref note,estimated,automatic,row=>matchedSource=row,busy);
+        List<Telemetry.BusyWindow> busy=null;
+        // Use the same verified match for the first overview and the detailed
+        // view. Never substitute a different log for an explicit selection.
+        bool lookup=companions==null && packed==null && precise && AutoPair.Eligible(game) &&
+            best.Draws==null && best.Times.Last()>0 && best.Times.Last()<=31536000;
+        try {
+            if(lookup)companions=AutoPair.Candidates(started,best.Times.Last(),executable).ToArray();
+            if(companions!=null && companions.Length>0) {
+                if(AutoPair.Eligible(game))busy=new List<Telemetry.BusyWindow>();
+                best.Draws=CaptureArchive.Align(best.Times,ref started,precise,companions,ref note,estimated,automatic||lookup,row=>matchedSource=row,busy);
+            }
+        } catch(Exception e) when(lookup && (e is IOException || e is InvalidDataException ||
+            e is UnauthorizedAccessException || e is ArgumentException || e is FormatException || e is OverflowException)) {
+            busy=null;matchedSource=null;
+        }
         if(chains.Count>1) note+="\r\nMultiple swap chains detected. Only the busiest is summarized.";
         if(skipped>0) note+="\r\nUnmatched or incomplete CSV rows skipped: "+skipped;
         // Create the timeline before sorting the full interval lists.
@@ -152,7 +165,7 @@ internal static class Reports {
             }
         }
         var plot=new Plot(best.App);
-        var analysis=Analysis.Raw(plot,best.App,best.Draws,companions!=null);
+        var analysis=Analysis.Raw(plot,best.App,best.Draws,matchedSource!=null);
         if(telemetry.Count>0)telemetry.Apply(analysis,best.Times,best.App,best.Draws);
         analysis.Write(folder);
         bool classify=telemetry.Count>0 || telemetry.Away.Count>0 || (best.Draws!=null && AutoPair.Eligible(game));
@@ -165,7 +178,7 @@ internal static class Reports {
         result.Started=started;
         try {plot.Save(result,started);}
         catch(Exception e) {result.Note=(result.Note+"\r\nGraph could not be saved. "+e.Message).Trim();}
-        if(classify)Gameplay.Attach(result,()=>Gameplay.Filter(result,best.Times,best.App,best.Draws,telemetry,best.Screen,best.ScreenTimes));
+        if(classify)Gameplay.Attach(result,()=>Gameplay.Filter(result,best.Times,best.App,best.Draws,telemetry,best.Screen,best.ScreenTimes,precise?matchedSource?.Heap:null));
         using(var w=new StreamWriter(Path.Combine(folder,"summary.txt"),false,Encoding.UTF8)) {
             w.WriteLine("clearlyFPS     /     "+game+"     PID "+pid);
             w.WriteLine(started.ToString("yyyy-MM-dd HH:mm:ss zzz")+"     "+reason);
@@ -504,7 +517,7 @@ internal sealed class Capture : IDisposable {
             string note=code==0?"":"Recorder exited with code "+code+". Check engine.log for partial data.";
             if(details.IndexOf("lost",StringComparison.OrdinalIgnoreCase)>=0) note+="\r\nPossible trace event loss. Check engine.log.";
             b.Focus(true,Now);
-            result=Reports.Save(b.Folder,game,ActivePid,b.Date,b.Reason,note,telemetry:b.Usage);
+            result=Reports.Save(b.Folder,game,ActivePid,b.Date,b.Reason,note,precise:true,telemetry:b.Usage,executable:executable);
             result.Executable=executable;
         } catch(Exception ex) {error=ex;}
         lock(gate) saving=false;

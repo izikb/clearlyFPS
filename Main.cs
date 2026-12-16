@@ -13,7 +13,7 @@ using System.Windows.Forms;
 [assembly:AssemblyProduct("clearlyFPS")]
 [assembly:AssemblyDescription("Windows frame timing recorder")]
 #if !UPDATE_CORE
-[assembly:AssemblyVersion("2.7.4.0")]
+[assembly:AssemblyVersion("2.7.5.0")]
 #endif
 namespace clearlyFPS {
 internal sealed class Game {
@@ -376,13 +376,18 @@ internal sealed partial class Dashboard:GlassWindow {
             detail.Enabled=range.Enabled=scope.Enabled=false;
             status.Text="Preparing report…";
             try {
+                if(show && !detailed && matched==null && r.Data.Linked && r.Frames!=null && AutoPair.Eligible(r.Game)) {
+                    await Task.Run(()=>DetailPlot.SaveRanges(r));
+                    if(popup.IsDisposed)return;
+                    matched=r;
+                }
                 if(show && !detailed && matched==null && !r.Data.Linked &&
                     (r.GameLog!=null || AutoPair.Eligible(r.Game))) {
                     matched=await Task.Run(()=>AutoPair.TryFind(r,clearlyFPS.Capture.Root));
                     if(popup.IsDisposed)return;
                     if(matched!=null)byDraw=true;
                 }
-                var whole=matched!=null && (show || (r.Frames!=null && r.GameplayView==null && matched.GameplayView!=null))?matched:r;
+                var whole=matched!=null && (show || r.Frames!=null)?matched:r;
                 bool filtered=changeScope?!preferGameplay:preferGameplay;
                 var active=filtered?whole.GameplayView??whole:whole;
                 if(active.Data.Draw==null)byDraw=false;

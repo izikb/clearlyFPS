@@ -7,7 +7,7 @@ using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 
 namespace clearlyFPS {
-// Resolve only when details are requested. No directories are watched during gameplay.
+// Match completed captures only. No directories are watched during gameplay.
 internal static class AutoPair {
     internal static bool Eligible(string game)=>string.Equals(game,"leila.exe",StringComparison.OrdinalIgnoreCase)
         || string.Equals(game,"leila",StringComparison.OrdinalIgnoreCase);
@@ -81,6 +81,20 @@ internal static class AutoPair {
             duration=span.TotalSeconds;
         return start!=default;
     }
+    internal static IEnumerable<List<LogWindow>> Candidates(DateTime start,double duration,string exe,IEnumerable<string> locations=null) {
+        var begin=start.ToUniversalTime();
+        var end=begin.AddSeconds(duration+2);
+        foreach(var folder in locations??LogFolders(exe)) {
+            foreach(string file in Directory.EnumerateFiles(folder,"game-*.log")) {
+                if(File.GetLastWriteTimeUtc(file)<begin)continue;
+                string name=Path.GetFileNameWithoutExtension(file);
+                if(long.TryParse(name.Substring(5),out long unix) && unix>new DateTimeOffset(end).ToUnixTimeSeconds())continue;
+                var rows=Game(file);
+                if(rows!=null && rows.Last().End.ToUniversalTime()>=begin && rows.First().End.ToUniversalTime()<=end.AddSeconds(6))
+                    yield return rows;
+            }
+        }
+    }
     static Result Find(Result original,string root,IEnumerable<string> locations) {
         if(original.Data.Linked || original.Data.Draw!=null && !original.Data.Windowed)return null;
         string frames=original.Frames;
@@ -88,17 +102,7 @@ internal static class AutoPair {
         var candidates=new List<List<LogWindow>>();
         if(frames!=null && Eligible(original.Game)) {
             if(!Anchor(frames,out start,out precise,out _))return null;
-            var end=start.ToUniversalTime().AddMilliseconds(original.Presents.Total+2000);
-            foreach(var folder in locations??LogFolders(original.Executable)) {
-                foreach(string file in Directory.EnumerateFiles(folder,"game-*.log")) {
-                    if(File.GetLastWriteTimeUtc(file)<start.ToUniversalTime())continue;
-                    string name=Path.GetFileNameWithoutExtension(file);
-                    if(long.TryParse(name.Substring(5),out long unix) && unix>new DateTimeOffset(end).ToUnixTimeSeconds())continue;
-                    var rows=Game(file);
-                    if(rows!=null && rows.Last().End.ToUniversalTime()>=start.ToUniversalTime() && rows.First().End.ToUniversalTime()<=end.AddSeconds(6))
-                        candidates.Add(rows);
-                }
-            }
+            candidates.AddRange(Candidates(start,original.Presents.Total/1000,original.Executable,locations));
         } else if(original.GameLog!=null && Directory.Exists(root)) {
             var rows=Game(original.GameLog);
             if(rows==null)return null;

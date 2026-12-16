@@ -23,7 +23,9 @@ When clearlyFPS detects likely menu or idle time, results open in **Estimated ga
 
 Starting with 2.7.4, clearlyFPS records when the game loses focus. Only the start and end times go into `focus.csv`. Gameplay excludes frame intervals that overlap these spans, including the first frame back if it spans the interruption. The live overlay clears its recent graph when you switch away. Keep the focus file with your capture when sharing a ZIP. Older captures have no focus history.
 
-Menu detection runs after capture or during import. It looks for changes in frame pacing and game workload. Leila reports also check for unusually fast bursts and unevenly paced menus. Matched draw counts can help distinguish them from gameplay. A frame cap alone never triggers filtering.
+Starting with 2.7.5, clearlyFPS looks for a matching local Leila log before showing the first overview of a recording with a precise start time. It checks timestamps and frame counts. If there is no unique match, you can still view the recording or import both files together.
+
+Leila counts menu frames too. For matched recordings, clearlyFPS uses draw counts and graphics heap updates alongside frame pacing and CPU or GPU readings to estimate menu time, even when the GPU stays busy. The recording supplies individual frame times for averages and lows. A frame cap alone never triggers filtering.
 
 The filtered timeline joins retained intervals and shows the excluded duration. The gameplay subfolder includes `activity.csv` with the original measured times and exclusion reasons. Short pauses may remain and quiet scenes may be mistaken for menus. If the signals are inconclusive, you get the full session. The original data stays unchanged.
 
@@ -80,4 +82,4 @@ Add the optional `-Icon` switch to the build command to regenerate the bundled i
 
 Run `.\clearlyFPSCheck.exe --desktop` separately to check desktop compositing. This test briefly opens a visible window against a striped background, checks the status area against a sharp background color transition, compares the pixels outside all four corners with the original backdrop, checks how the two themes respond to color changes, moves the window and restores it from the tray. It saves images of the test window area in `tests\out`. Keep that area unobstructed for this test.
 
-To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.4.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.
+To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.5.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.

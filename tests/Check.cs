@@ -278,8 +278,13 @@ class Check {
         Console.WriteLine("Paired ZIP reports, precise anchor, nested paths, conflicting logs and mismatches checked.");
         if(automatic) {
             string local=Directory.CreateDirectory(Path.Combine(Capture.Root,"original")).FullName;
-            foreach(var name in new[]{"frames.csv","summary.txt"})
-                File.Copy(Path.Combine(Path.GetDirectoryName(files[0]),name),Path.Combine(local,name),true);
+            foreach(var name in new[]{"frames.csv","summary.txt","usage.csv","focus.csv"}) {
+                var src=Path.Combine(Path.GetDirectoryName(files[0]),name);
+                if(File.Exists(src))File.Copy(src,Path.Combine(local,name),true);
+            }
+            if(files.Length>1 && Path.GetFileName(Path.GetDirectoryName(files[1]))=="logs")
+                File.WriteAllText(Path.Combine(Capture.Home,"games.txt"),Path.Combine(
+                    Path.GetDirectoryName(Path.GetDirectoryName(files[1])),"engine","leila.exe"));
         }
         var win=LogImport.Read(new[]{log},output);
         Assert(win.Data.Summary && win.Presents.One==100 && win.Presents.Tenth==0 && win.Data.Draw[5].S.Count==2000,"Window summaries");
@@ -312,6 +317,10 @@ class Check {
                 ui.ChooseLogs=owner=>new[]{path};ClickChrome(ui,"Import log");
                 WaitFor(()=>Field<Form>(ui,"report")?.Visible==true && !Field<bool>(ui,"choosing"));
                 var f=Field<Form>(ui,"report");
+                string initial=Field<string>(ui,"last");
+                if(automatic && path==files[0])
+                    Assert(File.ReadAllText(Path.Combine(initial,"breakdown.csv")).Contains("Draws/frame"),
+                        "First overview did not use the game log");
                 var detail=f.Controls.OfType<Button>().Single(b=>b.Text=="Detailed frame rate data");
                 var copy=f.Controls.OfType<Button>().Single(b=>b.Text=="Copy image");
                 Assert(!f.Controls.Cast<Control>().Any(c=>c!=copy && c.Visible && c.Bounds.IntersectsWith(copy.Bounds)),"Copy button obstructed");
@@ -322,7 +331,8 @@ class Check {
                     Assert(f.Controls.OfType<Label>().Any(l=>l.Text=="Matched capture"),"No automatic match for "+path);
                     string paired=Field<string>(ui,"last");
                     Assert(File.Exists(Path.Combine(paired,"draw-ranges.png")) && File.Exists(Path.Combine(paired,"time-ranges.png")),"Matched PNGs missing");
-                    Console.WriteLine(Path.GetFileName(path)+" paired. "+File.ReadLines(Path.Combine(paired,"summary.txt")).First(l=>l.Contains("Draw coverage")));
+                    string folder=Path.GetFileName(paired)=="gameplay"?Path.GetDirectoryName(paired):paired;
+                    Console.WriteLine(Path.GetFileName(path)+" paired. "+File.ReadLines(Path.Combine(folder,"summary.txt")).First(l=>l.Contains("Draw coverage")));
                 }
                 Save(f,"detail"+n);
                 bool copied=false;
@@ -346,6 +356,7 @@ class Check {
                 }
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                 detail.PerformClick();WaitFor(()=>detail.Enabled && detail.Text=="Detailed frame rate data");
+                if(automatic && path==files[0])Assert(Field<string>(ui,"last")==initial,"Changed timeline on return");
                 NewTest(f);Pump(100);n++;
             }
             ExitFromTray(ui);
@@ -606,6 +617,52 @@ class Check {
             var data=Telemetry.Sibling(Path.Combine(path,"frames.csv"));
             return Reports.Save(path,draws?"leila.exe":"sample.exe",7,DateTime.Now,"Test","",telemetry:data);
         }
+        // Leila counts UI frames in its own FPS windows. The overview should
+        // use the log as context while preserving individual PresentMon intervals.
+        string fixture=Directory.CreateDirectory(Path.Combine(root,"leila-menu")).FullName;
+        string logs=Directory.CreateDirectory(Path.Combine(fixture,"logs")).FullName;
+        var stamp=new DateTime(2026,1,1,10,0,0,DateTimeKind.Utc);
+        string gameLog=Path.Combine(logs,"game-ui.log");
+        string exe=Path.Combine(fixture,"leila.exe");
+        string raw=Path.Combine(fixture,"frames.csv");
+        using(var frames=new StreamWriter(raw))
+        using(var counters=new StreamWriter(Path.Combine(fixture,"usage.csv"))) {
+            frames.WriteLine("Application,ProcessID,SwapChainAddress,TimeInSeconds,msBetweenPresents");
+            counters.WriteLine("StartSeconds,EndSeconds,"+Utilization.Columns);
+            for(int j=0;j<20;j++) {
+                bool menu=j>=10 && j<15;
+                counters.WriteLine(j+","+(j+1)+(menu?",26,94,35,96":",54,97,65,99"));
+                int elapsed=0;
+                for(int i=0;i<(menu?125:50);i++) {
+                    int ms=menu?(i==124?8:i%2==0?5:11):(i%2==0?16:24);
+                    elapsed+=ms;
+                    frames.WriteLine("leila.exe,7,A,"+(j+elapsed/1000.0).ToString(System.Globalization.CultureInfo.InvariantCulture)+","+ms);
+                }
+            }
+        }
+        void WriteGame(bool high) {
+            using(var w=new StreamWriter(gameLog))for(int i=0;i<=20;i++) {
+                bool menu=i>10 && i<=15;
+                string at=stamp.AddSeconds(i).ToString("O")+" INFO leila_gpu::";
+                w.WriteLine(at+"heapfeed::direct: written per frame: "+(menu && !high?90:4300)+" ranges (10 MB)");
+                if(i==0 || i%5!=0)continue;
+                w.WriteLine(at+"host: times between presents over "+(menu?625:250)+" frames: shortest 4.0 ms, median "+
+                    (menu?"8.0, 95th percentile 11.0, 99th 11.0, longest 11.0":"20.0, 95th percentile 24.0, 99th 24.0, longest 24.0"));
+                w.WriteLine(at+"host: "+(menu?"125.0 fps, 8 ms/frame, 1050":"50.0 fps, 20 ms/frame, 5400")+" draws/frame; the card about 97% busy");
+            }
+        }
+        Result CaptureWithLog()=>Reports.Save(fixture,"leila.exe",7,stamp.ToLocalTime(),"Test","",precise:true,executable:exe);
+        WriteGame(false);
+        var linked=CaptureWithLog();
+        Assert(linked.Data.Linked && linked.Data.Matched==1375 && linked.Presents.Count==1375 &&
+            linked.GameplayView!=null && linked.GameplayView.Presents.Count==750,
+            "Automatic overview pairing or GPU-busy Leila menu detection failed");
+        Assert(LogImport.Read(new[]{gameLog},root).GameplayView?.Presents.Count==750,"Leila log-only menu detection");
+        WriteGame(true);
+        Assert(CaptureWithLog().GameplayView==null,"Busy high-update gameplay incorrectly removed");
+        File.Copy(gameLog,Path.Combine(logs,"game-duplicate.log"));
+        var ambiguous=CaptureWithLog();
+        Assert(!ambiguous.Data.Linked && ambiguous.Presents.Count==1375,"Ambiguous automatic match did not fall back");
         var steady=Test("steady",true,true);
         Assert(steady.GameplayView==null,"Capped gameplay lost");
         string focusFile=Path.Combine(steady.Folder,"focus.csv");

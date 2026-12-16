@@ -8,6 +8,8 @@ namespace clearlyFPS {
 internal sealed class LogWindow {
     // Only the first window needs the source of a matched log.
     internal string Source,Member;
+    internal struct HeapSample {public DateTime EndUtc;public int Ranges;}
+    internal List<HeapSample> Heap;
     internal bool Leila;
     internal double Gpu=-1;
     public DateTime End;

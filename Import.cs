@@ -13,16 +13,25 @@ internal static class LogImport {
     static readonly Regex Timing=new Regex(@"times between presents over (\d+) frames: shortest [\d.]+ ms, median ([\d.]+), 95th percentile ([\d.]+), 99th ([\d.]+), longest ([\d.]+)");
     static readonly Regex Rate=new Regex(@"([\d.]+) fps, .*?(\d+) draws/frame\b");
     static readonly Regex Low=new Regex(@"interval (0\.1|1)% low: ([\d.]+) fps over (\d+) frames");
+    static readonly Regex Heap=new Regex(@"per frame: (\d+) ranges\b");
     static double Num(string s)=>double.TryParse(s,NumberStyles.Float,Inv,out double v) && v>0 && v<1e10?v:0;
     static int Int(string s,int fallback=0)=>int.TryParse(s,out int v) && v>=0?v:fallback;
     static DateTime Date(string s)=>DateTimeOffset.TryParse(s,Inv,DateTimeStyles.AssumeLocal,out var dt)?dt.LocalDateTime:default;
     static InvalidDataException Invalid()=>new InvalidDataException("Choose a clearlyFPS frames.csv or summary.txt, a PresentMon CSV with msBetweenPresents, or a game log with frame timings and draws/frame.");
     internal static List<LogWindow> ParseGame(IEnumerable<string> lines) {
         var rows=new List<LogWindow>();
+        var heap=new List<LogWindow.HeapSample>();
         LogWindow current=null;
         foreach(string raw in lines) {
             string line=raw.IndexOf('\x1b')<0?raw:Color.Replace(raw,"");
-            if(line.Contains("times between presents over ")) {
+            if(line.Contains("leila_gpu::heapfeed::direct") && heap.Count<200000) {
+                var sample=Heap.Match(line);
+                int ranges=sample.Success?Int(sample.Groups[1].Value,-1):-1;
+                if(ranges<0)continue;
+                var at=Date(line.Split(' ')[0]);
+                if(at!=default && (heap.Count==0 || at.ToUniversalTime()>heap.Last().EndUtc))
+                    heap.Add(new LogWindow.HeapSample{EndUtc=at.ToUniversalTime(),Ranges=ranges});
+            } else if(line.Contains("times between presents over ")) {
                 current=null;
                 var m=Timing.Match(line);
                 if(!m.Success)continue;
@@ -57,6 +66,7 @@ internal static class LogImport {
                 rows.Add(row);
             }
         }
+        if(rows.Count>0 && heap.Count>0)rows[0].Heap=heap;
         return rows;
     }
     static List<LogWindow> ParseIntervals(string file,string[] header) {
