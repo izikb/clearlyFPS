@@ -18,6 +18,7 @@ internal sealed class LiveFeed {
         readonly Queue<double> recent=new Queue<double>();
         readonly SortedDictionary<double,int> counts=new SortedDictionary<double,int>(Comparer<double>.Create((a,b)=>b.CompareTo(a)));
         double sum;
+        public void ClearRecent() {recent.Clear();sum=0;Last=0;}
         public void Add(double ms) {
             counts.TryGetValue(ms,out int n);
             counts[ms]=n+1;
@@ -64,11 +65,17 @@ internal sealed class LiveFeed {
         if(pidIndex<0 || swapIndex<0 || msIndex<0) throw new InvalidDataException("Unexpected live timing header.");
     }
     public void Add(string line)=>Add(line.Split(','));
-    public void Add(string[] fields) {
+    public void ClearRecent() {
+        lock(chains) {
+            foreach(var c in chains.Values)c.ClearRecent();
+            last=null;
+        }
+    }
+    public void Add(string[] fields,double elapsedMs=double.MaxValue) {
         int k=fields.Length-columns;
         if(k<0 || fields[k+pidIndex]!=id) return;
         if(!double.TryParse(fields[k+msIndex],NumberStyles.Float,CultureInfo.InvariantCulture,out double ms) ||
-            !(ms>0) || double.IsInfinity(ms)) return;
+            !(ms>0) || ms>elapsedMs+.0001 || double.IsInfinity(ms)) return;
         string key=fields[k+swapIndex];
         lock(chains) {
             if(!chains.TryGetValue(key,out var c)) chains.Add(key,c=new Chain{Order=chains.Count});
@@ -78,7 +85,7 @@ internal sealed class LiveFeed {
     }
     public Reading Snapshot() {
         lock(chains) {
-            if(primary==null) return null;
+            if(primary==null || primary.Last==0) return null;
             if(last==null || last.Last!=primary.Last || last.Count!=primary.Count) last=primary.Read();
             return last;
         }

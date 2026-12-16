@@ -83,7 +83,8 @@ internal static class CaptureArchive {
                 Name(e)!="summary.txt" && Name(e)!="engine.log").ToArray();
             long budget=1536L*1024*1024;
             var usage=entries.SingleOrDefault(e=>Key(e)==dir+"usage.csv");
-            foreach(var entry in logs.Append(frame).Concat(usage==null?new ZipArchiveEntry[0]:new[]{usage}))
+            var focus=entries.SingleOrDefault(e=>Key(e)==dir+"focus.csv");
+            foreach(var entry in logs.Append(frame).Concat(new[]{usage,focus}.Where(e=>e!=null)))
                 if(entry.Length<0 || (budget-=entry.Length)<0)throw new InvalidDataException("Archive exceeds 1.5 GiB of log data. Include a single session.");
             var games=new List<List<LogWindow>>();
             foreach(var entry in logs) {
@@ -95,8 +96,11 @@ internal static class CaptureArchive {
             }
             if(games.Count==0)throw new InvalidDataException("Include the timestamped game log with frame timings and draw counts from the same session.");
             using(var counters=usage==null?null:new Lines(usage))
+            using(var spans=focus==null?null:new Lines(focus))
             using(var reader=new Lines(frame)) {
-                var result=Reports.Save(folder,"Capture",0,start,"ZIP import","",null,games.ToArray(),precise,reader,frame.LastWriteTime.LocalDateTime,telemetry:Telemetry.Read(counters));
+                var data=Telemetry.Read(counters);
+                data.ReadFocus(spans);
+                var result=Reports.Save(folder,"Capture",0,start,"ZIP import","",null,games.ToArray(),precise,reader,frame.LastWriteTime.LocalDateTime,telemetry:data);
                 DetailPlot.SaveRanges(result);
                 return result;
             }

@@ -13,6 +13,8 @@ internal static class GameTarget {
     static readonly HashSet<string> desktop=new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "clearlyFPS","clearlyFPSCheck","FrameLedger","PresentMon","explorer","dwm","ShellExperienceHost",
         "StartMenuExperienceHost","SearchHost","SearchApp","SystemSettings","TextInputHost","Taskmgr",
+        "wallpaper32","wallpaper64","wallpaperui","wallpaperservice32","wallpaperservice64",
+        "wallpaper_engine","webwallpaper32","webwallpaper64",
         "WindowsTerminal","cmd","conhost","powershell","pwsh","LockApp","ApplicationFrameHost",
         "chrome","msedge","msedgewebview2","firefox","brave","opera","vivaldi","Discord","Teams","ms-teams",
         "Code","devenv","notepad","steam","steamwebhelper","EpicGamesLauncher","EpicWebHelper","Battle.net",
@@ -36,7 +38,9 @@ internal static class GameTarget {
         bool borderless=(GetStyle(hwnd,-16).ToInt64() & 0x00c00000)==0;
         return Match(path,borderless,process.Modules.Cast<ProcessModule>().Select(m=>m.ModuleName));
     }
+    internal static bool Wallpaper(string path)=>path!=null && path.IndexOf(@"\wallpaper_engine\",StringComparison.OrdinalIgnoreCase)>=0;
     internal static bool Match(string path,bool borderless,IEnumerable<string> names) {
+        if(Wallpaper(path))return false;
         var modules=new HashSet<string>(names,StringComparer.OrdinalIgnoreCase);
         bool Has(params string[] choices)=>choices.Any(modules.Contains);
         bool library=new[]{@"\steamapps\common\",@"\Epic Games\",@"\XboxGames\",@"\GOG Games\",@"\Ubisoft Game Launcher\games\"}
@@ -112,10 +116,16 @@ internal sealed partial class Dashboard {
             if(hook==IntPtr.Zero)fallback.Start();
         }
     }
+    void TrackFocus(Capture capture,IntPtr window) {
+        if(capture==null || capture.ActivePid==0 || window==IntPtr.Zero)return;
+        GetWindowThreadProcessId(window,out int owner);
+        if(owner!=0)capture.SetFocus(owner==capture.ActivePid);
+    }
     internal void CheckForeground() {
         if(closing || IsDisposed)return;
-        strip?.RefreshStrip();
         var window=Foreground();
+        TrackFocus(live,window);
+        strip?.RefreshStrip();
         if(pendingWindow==window && settle.Enabled)return;
         settle.Stop();attempts=0;pendingWindow=window;
         if(window==IntPtr.Zero || choosing || live?.Recording==true || live?.Saving==true)return;
@@ -175,6 +185,7 @@ internal sealed partial class Dashboard {
                 }
                 if(!GameTarget.WindowCandidate(hwnd))return false;
                 path=p.MainModule.FileName;
+                if(GameTarget.Wallpaper(path))return true;
                 remembered=known.Contains(path);
                 if(!remembered && !GameTarget.LooksLikeGame(p,path,hwnd))return false;
             }

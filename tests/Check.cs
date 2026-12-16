@@ -245,6 +245,7 @@ class Check {
                     using(var w=new StreamWriter(zip.CreateEntry(key).Open()))w.Write(text);
                 }
                 Entry("capture/FRAMES.CSV",File.ReadAllText(csv));
+                Entry("capture/focus.csv","OutOfFocusStartSeconds,OutOfFocusEndSeconds\n2,4\n");
                 Entry("capture/summary.txt","clearlyFPS / test\n2026-12-13 12:00:00 +00:00     Test\nCapture start UTC    2026-12-13T12:00:00.0000000Z");
                 Entry("capture/usage.csv","StartSeconds,EndSeconds,"+Utilization.Columns+"\n0,10,20,70,30,90\n10,20,60,90,80,99\n");
                 Entry("capture/engine.log","other diagnostics");
@@ -260,6 +261,7 @@ class Check {
             ShaderReport.Read(archive.ShaderSource,archive.ShaderMember).Game.Recognized,"Lost matched shader log");
         Assert(Math.Abs(archive.Data.Usage.Mean(0)-40)<.01 && Math.Abs(archive.Data.Draw[2].Usage.Mean(0)-60)<.01 &&
             Math.Abs(archive.Data.Draw[1].Usage.Mean(1)-70)<.01 && archive.Data.Usage.Peak[2]==80 && archive.Data.Usage.Peak[3]==99,"ZIP usage alignment");
+        Assert(archive.GameplayView?.Presents.Count==1800 && archive.GameplayView.BackgroundMs==2000,"ZIP focus exclusion");
         File.Copy(Path.Combine(archive.Folder,"time-ranges.png"),Path.Combine(dir,"usage-time.png"),true);
         File.Copy(Path.Combine(archive.Folder,"draw-ranges.png"),Path.Combine(dir,"usage-draws.png"),true);
         Assert(archive.Presents.Values.SequenceEqual(raw.Presents.Values) && archive.Data.Matched==2000 &&
@@ -604,7 +606,40 @@ class Check {
             var data=Telemetry.Sibling(Path.Combine(path,"frames.csv"));
             return Reports.Save(path,draws?"leila.exe":"sample.exe",7,DateTime.Now,"Test","",telemetry:data);
         }
-        Assert(Test("steady",true,true).GameplayView==null,"Capped gameplay lost");
+        var steady=Test("steady",true,true);
+        Assert(steady.GameplayView==null,"Capped gameplay lost");
+        string focusFile=Path.Combine(steady.Folder,"focus.csv");
+        File.WriteAllText(focusFile,"OutOfFocusStartSeconds,OutOfFocusEndSeconds\n0.025,0.075\n8,9\n");
+        var refocused=Reports.Save(steady.Folder,"sample.exe",7,DateTime.Now,"Test","");
+        Assert(refocused.Presents.Count==1200 && refocused.GameplayView?.Presents.Count==1147 &&
+            refocused.GameplayView.Display.Count==1147 && refocused.GameplayView.BackgroundMs==1060,
+            "Lost raw frames or included intervals straddling focus changes");
+        File.WriteAllText(focusFile,"OutOfFocusStartSeconds,OutOfFocusEndSeconds\n0,25\n");
+        var away=Reports.Save(steady.Folder,"sample.exe",7,DateTime.Now,"Test","");
+        Assert(away.GameplayView==null && away.Note.Contains("No measurable gameplay"),"All-background fallback");
+        // 125 FPS on average, with deliberately uneven pacing. Preserve the
+        // same frames with busy counters or when the title is unrelated.
+        Result Fast(string name,bool leila,bool busy) {
+            string path=Directory.CreateDirectory(Path.Combine(root,name)).FullName;
+            string exe=leila?"leila.exe":"other.exe";
+            using(var w=new StreamWriter(Path.Combine(path,"frames.csv"))) {
+                w.WriteLine("Application,ProcessID,SwapChainAddress,TimeInSeconds,msBetweenPresents");
+                int elapsed=0;
+                for(int i=0;i<2000;i++) {
+                    int ms=i<1000?1:i<1500?(i%2==0?4:12):(i%2==0?16:24);
+                    elapsed+=ms;
+                    w.WriteLine(exe+",7,A,"+(elapsed/1000.0).ToString(System.Globalization.CultureInfo.InvariantCulture)+","+ms);
+                }
+            }
+            File.WriteAllLines(Path.Combine(path,"usage.csv"),new[]{"StartSeconds,EndSeconds,"+Utilization.Columns,
+                busy?"0,5,50,96,55,99":"0,5,24,66,30,70","5,15,50,96,55,99"});
+            return Reports.Save(path,exe,7,DateTime.Now,"Fast test","");
+        }
+        var fast=Fast("fast",true,false);
+        Assert(fast.GameplayView!=null && Math.Abs(fast.GameplayView.Presents.Count-500)<=3 &&
+            fast.Presents.Count==2000,"Missed burst or uneven fast menu");
+        Assert(Fast("fastbusy",true,true).GameplayView==null && Fast("fastother",false,false).GameplayView==null,
+            "Removed high load or unrelated game");
         Assert(Test("busy",false,false).GameplayView==null,"Busy capped segment lost");
         Assert(Test("missing",false,false,false).GameplayView==null,"Used frame times alone");
         Assert(Test("brief",false,true,quietSeconds:1).GameplayView==null,"Removed brief cap");
@@ -741,6 +776,47 @@ class Check {
         typeof(Capture).GetField("Root").SetValue(null,Path.Combine(dir,"Captures"));
         if(args.Contains("--instance")) {InstanceChecks(profile);return;}
         if(args.FirstOrDefault()=="--usage") {UsageChecks(dir,args.Skip(1).ToArray());return;}
+        if(args.Contains("--focus")) {
+            using(var dashboard=new Dashboard(new SignInSetting("test",()=>null,v=>{})))
+            using(var sample=Render(14))
+            using(var capture=new Capture{Pid=sample.Id}) {
+                // Use actual window handles without activating the game or dashboard.
+                const BindingFlags hidden=BindingFlags.Instance|BindingFlags.NonPublic;
+                var handle=dashboard.Handle;
+                typeof(Dashboard).GetField("live",hidden).SetValue(dashboard,capture);
+                typeof(Dashboard).GetMethod("SetupTray",hidden).Invoke(dashboard,null);
+                dashboard.Foreground=()=>Window(sample);
+                Result result=null;Exception error=null;
+                capture.ReportReady=(r,e)=>{result=r;error=e;};
+                capture.SetMonitor(true);
+                var trace=Task.Run(()=>capture.Run());
+                try {
+                    Assert(SpinWait.SpinUntil(()=>capture.Feed?.Snapshot()?.Count>=8,6000),"Renderer not detected");
+                    Field<RadioButton>(dashboard,"timed").Checked=true;
+                    Field<RadioButton>(dashboard,"session").Checked=true;
+                    SendMessage(handle,0x312,new IntPtr(19),IntPtr.Zero);
+                    var stop=Field<ToolStripMenuItem>(dashboard,"stopItem");
+                    Assert(stop.Enabled && stop.Text=="End session" && capture.Recording,"Tray stop disabled");
+                    Thread.Sleep(1300);
+                    dashboard.Foreground=()=>dashboard.Handle;dashboard.CheckForeground();Thread.Sleep(1200);
+                    Assert(capture.Feed.Snapshot()==null,"Received background frames");
+                    dashboard.Foreground=()=>Window(sample);dashboard.CheckForeground();Thread.Sleep(1800);
+                    Assert(capture.Feed.Snapshot()!=null,"Feed did not resume");
+                    stop.PerformClick();
+                    Assert(!capture.Recording && !stop.Enabled && !sample.HasExited,"Tray stop failed");
+                } finally {
+                    capture.Stop();trace.GetAwaiter().GetResult();
+                    typeof(Dashboard).GetField("live",hidden).SetValue(dashboard,null);
+                }
+                if(error!=null)throw error;
+                var filtered=result.GameplayView;
+                Assert(filtered!=null && filtered.BackgroundMs>=1190 && filtered.BackgroundMs<1500 &&
+                    result.Presents.Count>filtered.Presents.Count && File.Exists(Path.Combine(result.Folder,"focus.csv")),
+                    "Focus timing mismatch");
+                Console.WriteLine(result.Folder+" "+filtered.Exclusion);
+            }
+            return;
+        }
         if(args.Contains("--chime")) {
             var wave=RecordingCue.Build();
             Assert(wave.Length==44+2*8640 && BitConverter.ToInt32(wave,24)==24000 &&
@@ -768,6 +844,8 @@ class Check {
         Assert(GameTarget.Match(@"D:\NewGame.exe",true,new[]{"D3D11.dll"}),"Independent borderless title");
         Assert(GameTarget.Match(@"D:\Game.exe",false,new[]{"vulkan-1.dll","SDL2.dll"}),"Windowed Vulkan title");
         Assert(GameTarget.Match(@"D:\Steam\steamapps\common\Test\Game.exe",false,new[]{"D3D12.dll"}),"Windowed game library");
+        Assert(!GameTarget.Allowed("wallpaper64") && !GameTarget.Allowed("webwallpaper32") &&
+            !GameTarget.Match(@"D:\Steam\steamapps\common\wallpaper_engine\bin\renderer.exe",true,new[]{"D3D11.dll","steam_api64.dll"}),"Wallpaper Engine detected as a game");
         Assert(!GameTarget.Match(@"D:\App.exe",false,new[]{"D3D11.dll"}) &&
             !GameTarget.Match(@"D:\App.exe",true,new[]{"chrome_elf.dll","D3D11.dll","xinput1_4.dll"}) &&
             !GameTarget.Match(@"D:\App.exe",true,new[]{"kernel32.dll"}),"Ordinary desktop app candidate");
@@ -987,7 +1065,7 @@ class Check {
                     snap.Save(Path.Combine(dir,"strip-live.png"));
                 }
                 Focus(ui.Handle);Assert(!Field<Overlay>(ui,"strip").Visible,"Overlay over desktop");
-                Focus(Window(first));Assert(Field<Overlay>(ui,"strip").Visible,"Overlay missing on refocus");
+                Focus(Window(first));Until(()=>Field<Overlay>(ui,"strip").Visible,"Overlay missing on refocus");
                 Console.WriteLine("New executable recognized from a clean profile without key presses. Overlay followed focus. No recording.");
                 Until(()=>Live()==null && first.HasExited,"Automatic overlay lingered on exit",13);
                 Assert(!ui.Visible && Workers()==0 && Count()==before,"Auto overlay raised setup or saved logs");
@@ -1044,7 +1122,7 @@ class Check {
                 Field<NumericUpDown>(ui,"delay").Value=0;
                 Key(8);Pump(3000);
                 var stopItem=Field<ToolStripMenuItem>(ui,"stopItem");
-                Assert(stopItem.Enabled && stopItem.Text=="End session","Tray stop unavailable");
+                Assert(stopItem.Enabled && stopItem.Text=="End session","Tray stop unavailable: "+stopItem.Text+" live="+Live()?.Recording+" exited="+sample.HasExited);
                 stopItem.PerformClick();
                 Until(()=>Report()!=null,"Manual stop while monitoring");
                 Assert(Live().Feed==feed && Workers()==1 && Count()==before+2,"Second report interrupted monitor");
@@ -1097,8 +1175,14 @@ class Check {
                 Focus(Window(sample));Pump(700);
                 Until(()=>Live()?.Feed?.Snapshot()?.Count>20,"Learned game not recognized");
                 Assert(!ui.Visible && !Live().Recording && Count()==before+3 && Workers()==1,"Unexpected recording or activation");
-                Key(8);Pump(2400);Key(8);
+                Key(8);Pump(1400);Focus(ui.Handle);Pump(1000);
+                Assert(Live().Feed.Snapshot()==null,"Overlay retained background presents");
+                Focus(Window(sample));Pump(1400);Key(8);
                 Until(()=>Report()!=null,"Full session did not end on F8");
+                var gameplayFolder=Field<string>(ui,"last");
+                Assert(File.Exists(Path.Combine(gameplayFolder,"..","focus.csv")) &&
+                    File.ReadAllText(Path.Combine(gameplayFolder,"summary.txt")).Contains("out of focus"),
+                    "Focus event missing from short session");
                 Assert(!sample.HasExited && Live().Feed!=null && Count()==before+4,"Manual end interrupted game or overlay");
                 NewTest(Report());Pump(100);
                 Key(7);Until(()=>Live()==null,"Failed to stop automatic overlay");

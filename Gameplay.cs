@@ -19,7 +19,8 @@ internal static class Gameplay {
     sealed class Block {
         public int Start,End;
         public double From,To,Ms,Period,Cpu=-1,Gpu=-1,Draws=-1;
-        public bool Stable,Light,Quiet,Excluded,CanBridge;
+        public bool Stable,Light,Quiet,Excluded,CanBridge,Background;
+        public int Fast;
     }
     static double High(IEnumerable<double> source) {
         var v=source.Where(x=>x>=0).OrderBy(x=>x).ToArray();
@@ -29,9 +30,10 @@ internal static class Gameplay {
     static bool Detect(List<Block> blocks,bool leila) {
         // Use varying sections as the reference even if the recording spent
         // most of its time waiting at a menu.
-        var work=blocks.Where(b=>!b.Stable).ToList();
+        var work=blocks.Where(b=>!b.Stable && !b.Background && b.Fast==0).ToList();
         double cpu=High(work.Select(b=>b.Cpu)),gpu=High(work.Select(b=>b.Gpu)),draw=High(work.Select(b=>b.Draws));
         foreach(var b in blocks) {
+            if(b.Background){b.Excluded=true;continue;}
             bool idleGpu=gpu>=35 && b.Gpu>=0 && b.Gpu<=Math.Min(50,gpu*.56);
             bool idleCpu=cpu>=8 && b.Cpu>=0 && b.Cpu<=cpu*.65;
             bool fewDraws=leila && draw>=2500 && b.Draws>=0 && b.Draws<=Math.Min(1500,draw*.40);
@@ -43,9 +45,24 @@ internal static class Gameplay {
         // Require evidence of active rendering elsewhere. A light game locked
         // to the same cap throughout stays intact, even with changing scenery.
         double active=0;
-        foreach(var b in blocks)if(!b.Light && !b.Stable &&
+        foreach(var b in work)if(!b.Light &&
             (b.Gpu>=35 || (leila && b.Draws>=2500)))active+=b.Ms;
-        if(active<4500)return false;
+        if(active<4500)return blocks.Any(b=>b.Background);
+        // Some Leila UI passes pace batches, while individual intervals vary
+        // considerably. Require a slower gameplay baseline and independent load evidence.
+        if(leila) {
+            double normal=High(work.Where(b=>!b.Light && b.Ms>=500).Select(b=>b.Period));
+            foreach(var b in blocks)if(b.Fast!=0 && !b.Background) {
+                double rate=(b.End-b.Start)*1000/b.Ms;
+                bool burst=b.Fast==2 && b.Ms>=250 && rate>=450;
+                bool paced=b.Fast==1 && b.Ms>=1950 && Math.Abs(rate-125)<=3.5;
+                bool sparse=draw>=2500 && b.Draws>=0 && b.Draws<=Math.Min(1600,draw*.45);
+                bool reduced=gpu>=75 && b.Gpu>=0 && b.Gpu<=gpu*.81;
+                bool quiet=cpu>=8 && b.Cpu>=0 && b.Cpu<=cpu*.79;
+                if((burst || paced) && normal*rate>=1900 &&
+                    ((reduced && (quiet || sparse)) || (sparse && b.Gpu<0)))b.Excluded=true;
+            }
+        }
         for(int i=0;i<blocks.Count;) {
             var first=blocks[i];
             if(!first.Light || !first.Stable){i++;continue;}
@@ -59,7 +76,7 @@ internal static class Gameplay {
             if(total>=2900 || (total>=1950 && j-i>=2 && blocks.GetRange(i,j-i).All(x=>x.Quiet))) {
                 // A cold counter or a split second at a recording boundary.
                 int a=i,b=j;
-                if(i==1 && blocks[0].Gpu<0 && blocks[0].Draws<0 && blocks[0].Stable &&
+                if(i==1 && !blocks[0].Background && blocks[0].Gpu<0 && blocks[0].Draws<0 && blocks[0].Stable &&
                    Same(first.Period,blocks[0].Period) && first.From-blocks[0].To<.25)a=0;
                 if(j==blocks.Count-1 && blocks[j].Ms<900 && blocks[j].Stable && blocks[j].Light &&
                    Same(first.Period,blocks[j].Period) && blocks[j].From-blocks[j-1].To<.25)b++;
@@ -70,23 +87,54 @@ internal static class Gameplay {
         // Join two confirmed pause spans across one jittery second at the same cap.
         for(int i=1;i<blocks.Count-1;i++) {
             var prev=blocks[i-1];var cur=blocks[i];var next=blocks[i+1];
-            if(prev.Excluded && next.Excluded && cur.CanBridge && cur.Light &&
+            if(prev.Excluded && next.Excluded && !prev.Background && !next.Background && cur.CanBridge && cur.Light &&
                Same(prev.Period,cur.Period) && Same(next.Period,cur.Period) &&
                cur.From-prev.To<.25 && next.From-cur.To<.25)cur.Excluded=true;
         }
         return blocks.Any(b=>b.Excluded);
     }
-    static List<Block> Frames(List<double> times,List<double> intervals,List<int> draws,Telemetry usage) {
+    static byte[] Activity(List<double> times,List<double> intervals,Telemetry usage,bool leila) {
+        var flags=new byte[times.Count];
+        int k=0;
+        for(int i=0;i<times.Count;i++) {
+            double from=times[i]-intervals[i]/1000;
+            while(k<usage.Away.Count && usage.Away[k].To<=from+1e-7)k++;
+            if(k<usage.Away.Count && usage.Away[k].From<times[i]-1e-7)flags[i]=3;
+        }
+        if(!leila)return flags;
+        // Find continuous groups of fast presents. Never extend over a focus
+        // change, missing samples or a long stall. Detection happens below.
+        const int n=16;
+        double sum=0;int start=0;
+        for(int i=0;i<times.Count;i++) {
+            if(flags[i]==3 || intervals[i]>25){sum=0;start=i+1;continue;}
+            if(i>0 && times[i]-times[i-1]-intervals[i]/1000>.05){sum=0;start=i;}
+            sum+=intervals[i];
+            if(i-start>=n)sum-=intervals[i-n];
+            if(i-start<n-1 || sum>n*10)continue;
+            byte kind=(byte)(sum<=n*2?2:1);
+            for(int j=i;j>i-n && flags[j]<kind;j--)flags[j]=kind;
+        }
+        // A short scheduling gap can split the same sub-2 ms burst in two.
+        for(int i=1;i+1<flags.Length;i++)if(flags[i]<2 && flags[i-1]==2 && flags[i+1]==2 &&
+            times[i+1]-times[i-1]<.025)flags[i]=2;
+        return flags;
+    }
+    static List<Block> Frames(List<double> times,List<double> intervals,List<int> draws,Telemetry usage,bool leila) {
         var blocks=new List<Block>();
+        var flags=Activity(times,intervals,usage,leila);
         double boundary=times[0]-intervals[0]/1000;
         for(int i=0;i<times.Count;) {
             int start=i;
             double from=times[i]-intervals[i]/1000,sum=0,drawSum=0,covered=0;
+            if(i>0 && flags[i]!=flags[i-1])boundary=from;
             boundary=Math.Max(boundary,from-.1)+1;
             do {
                 if(draws!=null && draws[i]>=0){drawSum+=draws[i]*intervals[i];covered+=intervals[i];}
                 sum+=intervals[i++];
-            }while(i<times.Count && times[i-1]<boundary-.000001 && sum<1100 && times[i]-intervals[i]/1000-times[i-1]<.25);
+            }while(i<times.Count && flags[i]==flags[start] &&
+                    (flags[start]!=0 || (times[i-1]<boundary-.000001 && sum<1100)) &&
+                    times[i]-intervals[i]/1000-times[i-1]<.25);
             int count=i-start;
             var sorted=intervals.GetRange(start,count);
             sorted.Sort();
@@ -94,6 +142,7 @@ internal static class Gameplay {
             var u=usage.Window(from,times[i-1]);
             // Allow small pacing jitter, not a low-rate slideshow or an isolated hitch.
             blocks.Add(new Block{From=from,To=times[i-1],Start=start,End=i,Ms=sum,
+                Background=flags[start]==3,Fast=flags[start],
                 Draws=covered>=sum*.8?drawSum/covered:-1,Cpu=u.Mean(0),
                 Gpu=usage.Overall.Amd && !usage.Overall.QueueBusy?u.Mean(3):u.Mean(1),Period=period,
                 CanBridge=count>=12 && sum<=1200 && sorted[count-1]<125 && Same(period,sum/count),
@@ -105,10 +154,14 @@ internal static class Gameplay {
     internal static Result Filter(Result full,List<double> times,List<double> intervals,List<int> draws,
         Telemetry usage,List<double> display,List<double> displayTimes) {
         bool leila=AutoPair.Eligible(full.Game);
-        if((usage.Count==0 && (!leila || draws==null)) || intervals.Count<120 || times.Last()<7)return null;
+        if(usage.Away.Count==0 && ((usage.Count==0 && (!leila || draws==null)) || intervals.Count<120 || times.Last()<7))return null;
         for(int i=1;i<times.Count;i++)if(times[i]<times[i-1])return null;
-        var blocks=Frames(times,intervals,draws,usage);
+        var blocks=Frames(times,intervals,draws,usage,leila);
         if(!Detect(blocks,leila))return null;
+        if(blocks.All(b=>b.Excluded)) {
+            full.Note=(full.Note+"\r\nNo measurable gameplay remained after focus and menu filtering. Showing the full session.").Trim();
+            return null;
+        }
         var ms=new List<double>();var original=new List<double>();
         var kept=draws==null?null:new List<int>();
         var shown=new List<double>();int cursor=0;
@@ -145,14 +198,16 @@ internal static class Gameplay {
     }
     static Result Save(Result full,List<Block> blocks,Analysis data,Stats stats,Stats display) {
         var game=new Result{Folder=Path.Combine(full.Folder,"gameplay"),Game=full.Game,Data=data,Started=full.Started,
-            Presents=stats,Display=display,ExcludedMs=full.Presents.Total-stats.Total};
+            Presents=stats,Display=display,ExcludedMs=full.Presents.Total-stats.Total,
+            BackgroundMs=blocks.Where(b=>b.Background).Sum(b=>b.Ms)};
         Directory.CreateDirectory(game.Folder);
         data.Write(game.Folder);
         using(var w=new StreamWriter(Path.Combine(game.Folder,"activity.csv"))) {
             string gpu=data.Windowed || data.Usage?.QueueBusy==true?"LeilaQueueBusyPct":full.Data.Usage?.Amd==true?"AdapterGpuPct":"GameGpuPct";
-            w.WriteLine("SourceStartSeconds,SourceEndSeconds,EstimatedMenuOrIdle,FramePeriodMs,MeanDraws,CPUPercent,"+gpu);
-            foreach(var b in blocks)w.WriteLine(string.Format(CultureInfo.InvariantCulture,"{0:F4},{1:F4},{2},{3:F3},{4},{5},{6}",
-                b.From,b.To,b.Excluded?1:0,b.Period,Utilization.Number(b.Draws),Utilization.Number(b.Cpu),Utilization.Number(b.Gpu)));
+            w.WriteLine("SourceStartSeconds,SourceEndSeconds,EstimatedMenuOrIdle,FramePeriodMs,MeanDraws,CPUPercent,"+gpu+",Reason");
+            foreach(var b in blocks)w.WriteLine(string.Format(CultureInfo.InvariantCulture,"{0:F4},{1:F4},{2},{3:F3},{4},{5},{6},{7}",
+                b.From,b.To,b.Excluded?1:0,b.Period,Utilization.Number(b.Draws),Utilization.Number(b.Cpu),Utilization.Number(b.Gpu),
+                b.Background?"Out of focus":b.Excluded?"Estimated menu or idle":""));
         }
         using(var w=new StreamWriter(Path.Combine(game.Folder,"summary.txt"))) {
             w.WriteLine("Estimated gameplay   /   "+game.Game);

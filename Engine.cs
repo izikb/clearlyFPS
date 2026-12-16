@@ -55,8 +55,9 @@ internal sealed class Result {
     public string Folder, Game, Note, Frames, GameLog, Executable;
     internal string ShaderSource,ShaderMember;
     internal Result GameplayView;
-    internal double ExcludedMs;
+    internal double ExcludedMs,BackgroundMs;
     internal string Exclusion=>
+        BackgroundMs>0 ? string.Format(CultureInfo.InvariantCulture,"{0:0.0} s out of focus + {1:0.0} s estimated menu/idle excluded",BackgroundMs/1000,Math.Max(0,ExcludedMs-BackgroundMs)/1000) :
         (ExcludedMs/1000).ToString("0.0",CultureInfo.InvariantCulture)+" s of estimated menu or idle time excluded";
     public DateTime Started;
     public int Chains;
@@ -136,7 +137,7 @@ internal static class Reports {
         // Create the timeline before sorting the full interval lists.
         Directory.CreateDirectory(folder);
         telemetry=telemetry??(packed==null?Telemetry.Sibling(file):new Telemetry());
-        if(telemetry.Count>0)telemetry.Write(folder);
+        if(telemetry.Count>0 || telemetry.Away.Count>0)telemetry.Write(folder);
         // Preserve usage.csv verbatim in meaning. Only derived reports may use queue time.
         if(busy!=null)telemetry=telemetry.WithQueueEstimate(busy);
         using(var w=new StreamWriter(Path.Combine(folder,"timeline.csv"),false,Encoding.UTF8)) {
@@ -154,7 +155,7 @@ internal static class Reports {
         var analysis=Analysis.Raw(plot,best.App,best.Draws,companions!=null);
         if(telemetry.Count>0)telemetry.Apply(analysis,best.Times,best.App,best.Draws);
         analysis.Write(folder);
-        bool classify=telemetry.Count>0 || (best.Draws!=null && AutoPair.Eligible(game));
+        bool classify=telemetry.Count>0 || telemetry.Away.Count>0 || (best.Draws!=null && AutoPair.Eligible(game));
         var result=new Result {Game=game,Folder=folder,Chains=chains.Count,Data=analysis,
             Presents=new Stats(classify?best.App.ToList():best.App),
             Display=new Stats(classify?best.Screen.ToList():best.Screen),Note=note.Trim()};
@@ -346,8 +347,26 @@ internal sealed class Capture : IDisposable {
     long lastStamp,monitorStart;
     Exception streamError;
     Segment run;
+    bool focused=true;
+    public void SetFocus(bool value) {
+        lock(gate) {
+            if(focused==value)return;
+            focused=value;
+            long now=Now;
+            if(focused)monitorStart=now;
+            else Feed?.ClearRecent();
+            if(recording && run!=null)run.Focus(value,now);
+        }
+    }
     sealed class Segment {
         public readonly Telemetry Usage=new Telemetry();
+        long? away;
+        public void Focus(bool active,long stamp) {
+            long at=Math.Min(End,Math.Max(Start,stamp));
+            if(!active){if(!away.HasValue)away=at;return;}
+            if(away.HasValue)Usage.AddAway((away.Value-Start)/(double)Hz,(at-Start)/(double)Hz);
+            away=null;
+        }
         public long Start,End;
         public DateTime Date;
         public string Reason,Folder;
@@ -382,6 +401,7 @@ internal sealed class Capture : IDisposable {
         run=new Segment{Start=start,Date=DateTime.Now.AddSeconds(Delay),
             End=Seconds==0?long.MaxValue:start+Hz*Seconds,
             Reason=Seconds==0?"Game session":"Timed test requested for "+Seconds+" s"};
+        run.Focus(focused,start);
         usageTimer?.Change(0,500);
     }
     void EndRecording(string why) {
@@ -427,11 +447,11 @@ internal sealed class Capture : IDisposable {
                     return;
                 }
                 var parts=row.Split(',');
-                if(parts.Length<secondsFromEnd || parts.Length<qpcFromEnd || parts.Length<msFromEnd ||
+                if(parts.Length<pidFromEnd || parts[parts.Length-pidFromEnd]!=targetId ||
+                   parts.Length<secondsFromEnd || parts.Length<qpcFromEnd || parts.Length<msFromEnd ||
                    !long.TryParse(parts[parts.Length-qpcFromEnd],out long stamp)) return;
                 // Resolve identity only for an explicit target with real presentation intervals.
                 if(FramesConfirmed!=null && executable!=null && stamp>lastStamp &&
-                   parts.Length>=pidFromEnd && parts[parts.Length-pidFromEnd]==targetId &&
                    double.TryParse(parts[parts.Length-msFromEnd],NumberStyles.Float,CultureInfo.InvariantCulture,out double interval) &&
                    interval>0 && !double.IsInfinity(interval) && ++validFrames==GameTarget.MinimumFrames) {
                     var confirmed=FramesConfirmed;
@@ -440,7 +460,7 @@ internal sealed class Capture : IDisposable {
                 }
                 long prior=lastStamp;
                 lastStamp=Math.Max(lastStamp,stamp);
-                if(Feed!=null && stamp>=monitorStart) Feed.Add(parts);
+                if(Feed!=null && focused && stamp>=monitorStart) Feed.Add(parts,(stamp-monitorStart)*1000.0/Hz);
                 var b=run;
                 if(b==null || b.Error!=null || stamp<b.Start) return;
                 if(stamp>b.End) {if(prior<=b.End) changed.Set();return;}
@@ -457,8 +477,7 @@ internal sealed class Capture : IDisposable {
                     b.Csv.WriteLine(string.Join(",",parts));
                     // PresentMon can drain buffered rows after stop. Only confirm
                     // a valid interval while this specific recording is still live.
-                    if(!b.StartNotified && recording && ms>0 && parts.Length>=pidFromEnd &&
-                       parts[parts.Length-pidFromEnd]==targetId && Now<b.End) {
+                    if(!b.StartNotified && recording && ms>0 && Now<b.End) {
                         b.StartNotified=true;
                         var notify=RecordingStarted;
                         if(notify!=null)ThreadPool.QueueUserWorkItem(_=>{
@@ -484,6 +503,7 @@ internal sealed class Capture : IDisposable {
             File.WriteAllText(Path.Combine(b.Folder,"engine.log"),details);
             string note=code==0?"":"Recorder exited with code "+code+". Check engine.log for partial data.";
             if(details.IndexOf("lost",StringComparison.OrdinalIgnoreCase)>=0) note+="\r\nPossible trace event loss. Check engine.log.";
+            b.Focus(true,Now);
             result=Reports.Save(b.Folder,game,ActivePid,b.Date,b.Reason,note,telemetry:b.Usage);
             result.Executable=executable;
         } catch(Exception ex) {error=ex;}
@@ -549,6 +569,7 @@ internal sealed class Capture : IDisposable {
             try {Started=target.StartTime;executable=target.MainModule.FileName;}
             catch(System.ComponentModel.Win32Exception) {}
             catch(InvalidOperationException) {}
+            if(GameTarget.Wallpaper(executable))throw new InvalidOperationException("Select the game window, then try again.");
             string engine=Engine();
             if(cancelled) return;
             if(Exited(target)) throw new Exception("The selected game has already closed.");

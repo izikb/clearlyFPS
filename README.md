@@ -13,7 +13,7 @@ Starting with 2.7.1, clearlyFPS runs once per user in each Windows session. Open
 1. Open clearlyFPS and switch to your game. The overlay appears automatically for detected games. Use **F7** to toggle it.
 2. Press **F8** to start a full session. Press **F8** again to finish without closing the game. For a fixed duration, select **Timed test** before starting.
 3. Open **Detailed frame rate data** to review FPS, frame times, 1% and 0.1% lows, and game and system utilization. Draw ranges appear when compatible draw data is available.
-4. Copy the report or save it as a 4,200 × 2,400 PNG. To import a recording later, keep `frames.csv`, `summary.txt` and `usage.csv` together.
+4. Copy the report or save it as a 4,200 × 2,400 PNG. To import a recording later, keep `frames.csv`, `summary.txt`, `usage.csv` and, when present, `focus.csv` together.
 
 Listen for two rising notes when clearlyFPS logs the first valid game frame. The chime works with **F8** and **Start recording** for both timed tests and full sessions. It waits for any countdown and for frame data to arrive. Monitoring alone stays silent. Recording continues even if audio is unavailable.
 
@@ -21,9 +21,11 @@ Listen for two rising notes when clearlyFPS logs the first valid game frame. The
 
 When clearlyFPS detects likely menu or idle time, results open in **Estimated gameplay**. Select **Full session** to restore the original graph and statistics. **Gameplay only** switches back. Both the overview and detailed reports export the selected view.
 
-The estimate runs after capture or during import. It looks for sustained, steady frame timing accompanied by a drop in game workload. Keep usage.csv with frames.csv for CPU and GPU readings. Compatible Leila logs can also supply draw counts. A frame cap alone never triggers filtering.
+Starting with 2.7.4, clearlyFPS records when the game loses focus. Only the start and end times go into `focus.csv`. Gameplay excludes frame intervals that overlap these spans, including the first frame back if it spans the interruption. The live overlay clears its recent graph when you switch away. Keep the focus file with your capture when sharing a ZIP. Older captures have no focus history.
 
-The filtered timeline joins retained intervals and shows the excluded duration. The gameplay subfolder includes activity.csv with the original measured times. Short pauses may remain and quiet scenes may be mistaken for menus. If the signals are inconclusive, you get the full session. The live overlay and original data stay unchanged.
+Menu detection runs after capture or during import. It looks for changes in frame pacing and game workload. Leila reports also check for unusually fast bursts and unevenly paced menus. Matched draw counts can help distinguish them from gameplay. A frame cap alone never triggers filtering.
+
+The filtered timeline joins retained intervals and shows the excluded duration. The gameplay subfolder includes `activity.csv` with the original measured times and exclusion reasons. Short pauses may remain and quiet scenes may be mistaken for menus. If the signals are inconclusive, you get the full session. The original data stays unchanged.
 
 ## CPU and GPU readings
 
@@ -66,6 +68,7 @@ The source package includes the [official Intel PresentMon console](https://gith
 .\clearlyFPSCheck.exe
 .\clearlyFPSCheck.exe --imports
 .\clearlyFPSCheck.exe --gameplay
+.\clearlyFPSCheck.exe --focus
 .\clearlyFPSCheck.exe --instance
 .\clearlyFPSCheck.exe --chime
 .\clearlyFPSCheck.exe --usage
@@ -77,4 +80,4 @@ Add the optional `-Icon` switch to the build command to regenerate the bundled i
 
 Run `.\clearlyFPSCheck.exe --desktop` separately to check desktop compositing. This test briefly opens a visible window against a striped background, checks the status area against a sharp background color transition, compares the pixels outside all four corners with the original backdrop, checks how the two themes respond to color changes, moves the window and restores it from the tray. It saves images of the test window area in `tests\out`. Keep that area unobstructed for this test.
 
-To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.3.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.
+To test the live update feed explicitly, run .\clearlyFPSCheck.exe --feed 2.7.4.0 with the current four-part release version. This downloads and verifies the release assets without installing or launching them.

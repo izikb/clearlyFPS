@@ -41,6 +41,23 @@ internal sealed class Telemetry {
     const string Header="StartSeconds,EndSeconds,"+Utilization.Columns;
     public readonly Utilization Overall=new Utilization();
     public int Count=>samples.Count;
+    // Only store spans when the target was away. No other process or window details.
+    internal struct Span {public double From,To;}
+    internal readonly List<Span> Away=new List<Span>();
+    const string FocusHeader="OutOfFocusStartSeconds,OutOfFocusEndSeconds";
+    internal void AddAway(double from,double to) {
+        if(from>=0 && to>from && to<=31536000 && (Away.Count==0 || from>=Away.Last().To))
+            Away.Add(new Span{From=from,To=to});
+    }
+    internal void ReadFocus(TextReader reader) {
+        if(reader?.ReadLine()!=FocusHeader)return;
+        string line;
+        while(Away.Count<200000 && (line=reader.ReadLine())!=null) {
+            var f=line.Split(',');
+            if(f.Length==2 && double.TryParse(f[0],NumberStyles.Float,Inv,out double from) &&
+               double.TryParse(f[1],NumberStyles.Float,Inv,out double to))AddAway(from,to);
+        }
+    }
     public void Record(UsageSampler.Reading r,long start,long end) {
         double rate=Stopwatch.Frequency;
         if(r.From<start || r.To>end || r.To<=r.From)return;
@@ -53,6 +70,11 @@ internal sealed class Telemetry {
         Overall.Add(values,end-start);
     }
     public void Write(string folder) {
+        if(Away.Count>0)using(var w=new StreamWriter(Path.Combine(folder,"focus.csv"))) {
+            w.WriteLine(FocusHeader);
+            foreach(var r in Away)w.WriteLine(string.Format(Inv,"{0:F9},{1:F9}",r.From,r.To));
+        }
+        if(Count==0)return;
         using(var w=new StreamWriter(Path.Combine(folder,"usage.csv"))) {
             w.WriteLine(Header+(Overall.Amd?",AdapterSource":""));
             foreach(var p in samples)w.WriteLine(string.Format(Inv,"{0:F7},{1:F7},{2}",p.Start,p.End,
@@ -89,6 +111,7 @@ internal sealed class Telemetry {
         bool broken=bad>=4 && bad>=active*.9;
         if(!broken && !Overall.Amd && Overall.Mean(1)>=0)return this;
         var result=new Telemetry();
+        result.Away.AddRange(Away);
         result.Overall.QueueBusy=true;
         int k=0;
         foreach(var p in samples) {
@@ -106,9 +129,13 @@ internal sealed class Telemetry {
         return result;
     }
     public static Telemetry Sibling(string file) {
-        string path=Path.Combine(Path.GetDirectoryName(file),"usage.csv");
-        if(!Path.GetFileName(file).Equals("frames.csv",StringComparison.OrdinalIgnoreCase) || !File.Exists(path))return new Telemetry();
-        using(var stream=File.OpenText(path))return Read(stream);
+        var data=new Telemetry();
+        if(!Path.GetFileName(file).Equals("frames.csv",StringComparison.OrdinalIgnoreCase))return data;
+        var dir=Path.GetDirectoryName(file);
+        string path=Path.Combine(dir,"usage.csv"),focus=Path.Combine(dir,"focus.csv");
+        if(File.Exists(path))using(var stream=File.OpenText(path))data=Read(stream);
+        if(File.Exists(focus))using(var stream=File.OpenText(focus))data.ReadFocus(stream);
+        return data;
     }
     public Utilization Window(double from,double to) {
         var result=new Utilization();

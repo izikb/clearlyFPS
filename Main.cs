@@ -13,7 +13,7 @@ using System.Windows.Forms;
 [assembly:AssemblyProduct("clearlyFPS")]
 [assembly:AssemblyDescription("Windows frame timing recorder")]
 #if !UPDATE_CORE
-[assembly:AssemblyVersion("2.7.3.0")]
+[assembly:AssemblyVersion("2.7.4.0")]
 #endif
 namespace clearlyFPS {
 internal sealed class Game {
@@ -498,6 +498,7 @@ internal sealed partial class Dashboard:GlassWindow {
         try {report.Close();} finally {switching=false;}
     }
     void BeginBenchmark(Capture config) {
+        TrackFocus(config,Foreground());
         if(config.StartRecording(timed.Checked?(int)duration.Value:0,(int)delay.Value)) {
             ClosePrevious();
             if(config.ActivePid!=0 && hotkey) Hide();
@@ -581,6 +582,7 @@ internal sealed partial class Dashboard:GlassWindow {
             SyncControls();
             config.BeforeStart=pid=>Invoke((Action)(()=>{
                 if(live!=config || closing) return;
+                TrackFocus(config,Foreground());
                 targetName=config.TargetName;
                 if(overlayMode && detected==null)muted.Remove(pid);
                 if(!overlayMode && !Muted(pid,config.Started) && config.Recording) {
